@@ -1,0 +1,71 @@
+# Canonical Cloudflare proxy ranges (https://www.cloudflare.com/ips/)
+# Used identically for euleader DOCKER-USER/UFW edge ingress AND Caddy trusted_proxies.
+cloudflare_ipv4_ranges:
+  - 173.245.48.0/20
+  - 103.21.244.0/22
+  - 103.22.200.0/22
+  - 103.31.4.0/22
+  - 141.101.64.0/18
+  - 108.162.192.0/18
+  - 190.93.240.0/20
+  - 188.114.96.0/20
+  - 197.234.240.0/22
+  - 198.41.128.0/17
+  - 162.158.0.0/15
+  - 104.16.0.0/13
+  - 104.24.0.0/14
+  - 172.64.0.0/13
+  - 131.0.72.0/22
+
+cloudflare_ipv6_ranges:
+  - 2400:cb00::/32
+  - 2606:4700::/32
+  - 2803:f800::/32
+  - 2405:b500::/32
+  - 2405:8100::/32
+  - 2a06:98c0::/29
+  - 2c0f:f248::/32
+
+cloudflare_waf_rules:
+  - action: block
+    description: "Block secret probes, hidden files, CMS exploits, and unauthorized PHP endpoints"
+    expression: >-
+      ((http.request.uri.path contains "/." and not (http.request.uri.path contains "/.well-known/"))
+      or http.request.uri.path contains "%2e"
+      or http.request.uri.path contains "%2E"
+      or http.request.uri.path contains "aws/credentials"
+      or http.request.uri.path contains "serviceAccountCredentials"
+      or http.request.uri.path contains "credentials.json"
+      or http.request.uri.path contains ".secret"
+      or http.request.uri.path contains "terraform.tf"
+      or http.request.uri.path contains "service-account"
+      or http.request.uri.path contains "firebase"
+      or http.request.uri.path contains "gcp-credentials"
+      or http.request.uri.path contains "wp-includes"
+      or http.request.uri.path contains "wp-admin"
+      or http.request.uri.path contains "wp-content"
+      or http.request.uri.path contains "wlwmanifest.xml"
+      or http.request.uri.path contains "xmlrpc.php"
+      or http.request.uri.path contains "wp-config"
+      or http.request.uri.path contains "/wordpress/"
+      or http.request.uri.path contains "livewire"
+      or (ends_with(http.request.uri.path, ".php") and not (http.request.uri.path eq "/status.php")))
+  - action: block
+    description: "Block known automated scanners and exploit bot user-agents"
+    expression: >-
+      (http.user_agent contains "TLM-Audit-Scanner")
+      or (http.user_agent contains "CensysInspect")
+      or (http.user_agent contains "InternetMeasurement")
+      or (http.user_agent contains "zgrab")
+      or (http.user_agent contains "ivre-masscan")
+      or (http.user_agent contains "metabase-cve")
+      or (http.user_agent contains "Cortex-Xpanse")
+      or (http.user_agent contains "Palo Alto Networks")
+      or (http.user_agent contains "wpbot")
+      or (http.user_agent contains "okhttp/3.")
+      or (http.user_agent contains "sqlmap")
+      or (http.user_agent contains "nikto")
+      or (http.user_agent contains "nuclei")
+      or (http.user_agent contains "masscan")
+      or (http.user_agent contains "fasthttp")
+      or (http.user_agent contains "nginx-ssl early hints")

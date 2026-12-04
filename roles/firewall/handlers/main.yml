@@ -1,0 +1,8 @@
+---
+- name: Reload systemd firewall
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Apply firewall
+  ansible.builtin.command: /usr/local/sbin/llm-hub-red-firewall
+  changed_when: true

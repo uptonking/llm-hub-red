@@ -1,0 +1,14 @@
+[Unit]
+Description=Apply llm-hub-red UFW, DOCKER-USER, and Hysteria2 NAT rules
+After=network-online.target wg-quick@wg0.service docker.service
+Before=llm-hub-red-recover.service
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/llm-hub-red-firewall
+
+[Install]
+WantedBy=multi-user.target

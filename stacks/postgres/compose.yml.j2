@@ -1,0 +1,40 @@
+name: llm-hub-red-postgres
+services:
+  postgres:
+    image: {{ images.postgres }}
+    container_name: llm-hub-red-postgres
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: {{ services.postgres.mem_limit }}
+    cpus: "{{ services.postgres.cpus }}"
+    pids_limit: {{ services.postgres.pids_limit }}
+    ports:
+      - "{{ nodes[services.postgres.node].wg_ip }}:{{ services.postgres.port }}:5432/tcp"
+    environment:
+      TZ: {{ cluster.timezone }}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AICHOROUTER_DB_PASSWORD: ${AICHOROUTER_DB_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - max_connections=100
+    volumes:
+      - /opt/llm-hub-red/data/postgres/pgdata:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/01-init-db.sh:ro
+    networks:
+      - postgres_private
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+networks:
+  postgres_private:
+    name: llm-hub-red-postgres-private

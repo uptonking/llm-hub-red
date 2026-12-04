@@ -1,0 +1,134 @@
+---
+- name: Install required host packages
+  ansible.builtin.apt:
+    name:
+      - wireguard-tools
+      - iptables
+      - ufw
+      - zram-tools
+      - jq
+      - curl
+      - sqlite3
+      - fail2ban
+      - ca-certificates
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Ensure tcp_bbr kernel module is loaded and persisted
+  community.general.modprobe:
+    name: tcp_bbr
+    state: present
+    persistent: present
+
+- name: Configure zram compressed swap
+  ansible.builtin.template:
+    src: zramswap.j2
+    dest: /etc/default/zramswap
+    mode: "0644"
+  notify: Restart zramswap
+
+- name: Ensure zramswap service is enabled and running
+  ansible.builtin.systemd:
+    name: zramswap
+    enabled: true
+    state: started
+
+- name: Configure kernel network and swap sysctls
+  ansible.builtin.template:
+    src: sysctl.conf.j2
+    dest: /etc/sysctl.d/99-llm-hub-red.conf
+    mode: "0644"
+  notify: Reload sysctl
+
+- name: Ensure resolved.conf.d directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/resolved.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Disable systemd-resolved LLMNR listener
+  ansible.builtin.copy:
+    dest: /etc/systemd/resolved.conf.d/no-llmnr.conf
+    mode: "0644"
+    content: |
+      [Resolve]
+      LLMNR=no
+  notify: Restart systemd-resolved
+
+- name: Ensure journald.conf.d directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Cap systemd journald disk usage
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/size.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse={{ '64M' if nodes[inventory_hostname].low_resource_profile | default(false) else '128M' }}
+      RuntimeMaxUse=32M
+  notify: Restart systemd-journald
+
+- name: Configure Docker daemon log rotation
+  ansible.builtin.template:
+    src: daemon.json.j2
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+  notify: Restart docker
+
+- name: Flush host_base handlers before Docker network operations
+  ansible.builtin.meta: flush_handlers
+
+- name: Create llm-hub-red root directories
+  ansible.builtin.file:
+    path: "/opt/llm-hub-red/{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - stacks
+    - data
+    - state
+
+- name: Ensure external platform_edge Docker network exists
+  community.docker.docker_network:
+    name: platform_edge
+    driver: bridge
+    state: present
+
+- name: Install WireGuard-restricted CI deploy SSH public key
+  ansible.posix.authorized_key:
+    user: root
+    key: "{{ deploy_ssh.public_key }}"
+    key_options: 'from="{{ nodes[cluster.leader_node].wg_ip }},172.16.0.0/12",restrict,pty'
+    state: present
+
+- name: Install local boot recovery script
+  ansible.builtin.template:
+    src: llm-hub-red-recover.sh.j2
+    dest: /usr/local/sbin/llm-hub-red-recover
+    mode: "0700"
+
+- name: Install systemd recovery and prune units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - llm-hub-red-recover.service
+    - llm-hub-red-recover.timer
+    - llm-hub-red-prune.service
+    - llm-hub-red-prune.timer
+  notify: Reload systemd
+
+- name: Enable recovery and prune timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - llm-hub-red-recover.timer
+    - llm-hub-red-prune.timer

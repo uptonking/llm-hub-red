@@ -1,0 +1,13 @@
+[Unit]
+Description=Recover llm-hub-red Docker Compose stacks without image pulls
+After=network-online.target wg-quick@wg0.service llm-hub-red-firewall.service docker.service
+Requires=docker.service wg-quick@wg0.service llm-hub-red-firewall.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/local/sbin/llm-hub-red-recover
+
+[Install]
+WantedBy=multi-user.target

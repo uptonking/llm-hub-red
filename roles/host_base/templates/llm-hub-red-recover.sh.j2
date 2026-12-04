@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STACKS_DIR="/opt/llm-hub-red/stacks"
+DATA_DIR="/opt/llm-hub-red/data"
+STATE_DIR="/opt/llm-hub-red/state"
+
+docker network inspect platform_edge >/dev/null 2>&1 || docker network create platform_edge >/dev/null
+
+ordered_stacks=(caddy postgres redis beszel-agent beszel-hub woodpecker auther gtea aichorouter cpapi cpamp mail aichor proxy-vless proxy-hy2)
+
+recover_stack() {
+	local name="$1"
+	local sdir="$STACKS_DIR/$name"
+	[[ -f "$sdir/compose.yml" ]] || return 0
+	if [[ -f "$STATE_DIR/$name.initialized" && -f "$sdir/state_paths.txt" ]]; then
+		while IFS= read -r rel; do
+			[[ -n "$rel" ]] || continue
+			if [[ ! -e "$DATA_DIR/$name/$rel" ]]; then
+				printf 'RECOVERY ABORTED for %s: missing durable state %s\n' "$name" "$DATA_DIR/$name/$rel" >&2
+				return 1
+			fi
+		done <"$sdir/state_paths.txt"
+	fi
+	docker compose -f "$sdir/compose.yml" up -d --pull never --wait --wait-timeout 90 --remove-orphans
+}
+
+rc=0
+for name in "${ordered_stacks[@]}"; do
+	recover_stack "$name" || rc=1
+done
+exit "$rc"

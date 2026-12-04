@@ -1,0 +1,3 @@
+creation_rules:
+  - path_regex: ^inventory/group_vars/all/.*\.sops\.yml$
+    age: age1tul6n05jcel32ev7s46gsd0rlnj4zug2rhy6gxkwxpj44zlka46s8wgyjw

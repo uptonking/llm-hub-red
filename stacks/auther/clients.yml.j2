@@ -1,0 +1,24 @@
+identity_providers:
+  oidc:
+    cors:
+      endpoints:
+        - authorization
+        - token
+        - revocation
+        - introspection
+        - userinfo
+      allowed_origins_from_client_redirect_uris: true
+    clients:
+      - client_id: gtea
+        client_name: Gtea
+        client_secret: '__AUTHER_OIDC_GTEA_CLIENT_SECRET__'
+        redirect_uris:
+          - 'https://{{ services.gtea.subdomain }}.{{ cluster.domain }}/user/oauth2/auther/callback'
+        scopes:
+          - openid
+          - email
+          - profile
+          - groups
+        authorization_policy: one_factor
+        consent_mode: implicit
+        token_endpoint_auth_method: client_secret_post

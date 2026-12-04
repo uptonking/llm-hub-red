@@ -1,0 +1,96 @@
+---
+- name: Reconcile node base, workers, data stores, proxies, and apps
+  hosts: cluster_nodes
+  gather_facts: true
+  tasks:
+    - name: Apply host_base when explicitly tagged
+      ansible.builtin.include_role:
+        name: host_base
+        apply:
+          tags: [host_base]
+      tags: [never, host_base]
+
+    - name: Reconcile WireGuard mesh when explicitly tagged
+      ansible.builtin.include_role:
+        name: wireguard
+        apply:
+          tags: [wireguard]
+      tags: [never, wireguard]
+
+    - name: Reconcile host firewall
+      ansible.builtin.include_role:
+        name: firewall
+        apply:
+          tags: [firewall, caddy, proxy, mail]
+      tags: [firewall, caddy, proxy, mail]
+
+    - name: Reconcile worker Caddy before leader route cutover
+      ansible.builtin.include_role:
+        name: caddy
+        apply:
+          tags: [caddy, caddy_workers]
+      when: inventory_hostname != cluster.leader_node
+      tags: [caddy, caddy_workers]
+
+    - name: Deploy Beszel Hub and Agents
+      ansible.builtin.include_role:
+        name: beszel
+        apply:
+          tags: [beszel, status]
+      tags: [beszel, status]
+
+    - name: Deploy Postgres and Redis data stores first
+      ansible.builtin.include_role:
+        name: stack_deploy
+        apply:
+          tags: [data, postgres, redis]
+      vars:
+        stack_deploy_name: "{{ data_item }}"
+      loop:
+        - postgres
+        - redis
+      loop_control:
+        loop_var: data_item
+      when: "'all' in ansible_run_tags or 'data' in ansible_run_tags or data_item in ansible_run_tags"
+      tags: [data, postgres, redis]
+
+    - name: Deploy consumer applications
+      ansible.builtin.include_role:
+        name: stack_deploy
+        apply:
+          tags: [apps, auther, gtea, aichorouter, cpapi, cpamp, mail, aichor]
+      vars:
+        stack_deploy_name: "{{ app_item }}"
+      loop:
+        - auther
+        - gtea
+        - aichorouter
+        - cpapi
+        - cpamp
+        - mail
+        - aichor
+      loop_control:
+        loop_var: app_item
+      when: "'all' in ansible_run_tags or 'apps' in ansible_run_tags or app_item in ansible_run_tags"
+      tags: [apps, auther, gtea, aichorouter, cpapi, cpamp, mail, aichor]
+
+    - name: Deploy per-node Hysteria2 and Xray VLESS proxies
+      ansible.builtin.include_role:
+        name: proxy
+        apply:
+          tags: [proxy]
+      tags: [proxy]
+
+    - name: Deploy Woodpecker Server and Agent on leader
+      ansible.builtin.include_role:
+        name: woodpecker
+        apply:
+          tags: [woodpecker]
+      tags: [woodpecker]
+
+- name: Reconcile leader Caddy edge routes after worker health checks pass
+  hosts: leader
+  gather_facts: false
+  roles:
+    - role: caddy
+      tags: [caddy, caddy_leader, caddy_routes, data, apps, auther, gtea, aichorouter, cpapi, cpamp, mail, aichor, beszel, status, woodpecker]

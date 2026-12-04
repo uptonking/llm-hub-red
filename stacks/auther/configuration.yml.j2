@@ -1,0 +1,37 @@
+server:
+  address: tcp://0.0.0.0:9091
+log:
+  level: warn
+theme: auto
+authentication_backend:
+  file:
+    path: /config/users_database.yml
+    password:
+      algorithm: argon2
+      argon2:
+        variant: argon2id
+        iterations: 3
+        memory: 65536
+        parallelism: 1
+        key_length: 32
+        salt_length: 16
+  password_reset:
+    disable: true
+access_control:
+  default_policy: one_factor
+session:
+  name: auther_session
+  cookies:
+    - domain: {{ cluster.domain }}
+      authelia_url: https://{{ services.auther.subdomain }}.{{ cluster.domain }}
+      expiration: 1h
+      inactivity: 30m
+      remember_me: 30d
+storage:
+  local:
+    path: /config/db.sqlite3
+notifier:
+  filesystem:
+    filename: /config/notification.txt
+totp:
+  issuer: {{ services.auther.subdomain }}.{{ cluster.domain }}

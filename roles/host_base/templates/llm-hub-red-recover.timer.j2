@@ -1,0 +1,9 @@
+[Unit]
+Description=Post-boot fallback recovery check for llm-hub-red
+
+[Timer]
+OnBootSec=90s
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

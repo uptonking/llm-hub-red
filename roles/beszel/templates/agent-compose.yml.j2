@@ -1,0 +1,79 @@
+name: llm-hub-red-beszel-agent
+services:
+{% if not (nodes[inventory_hostname].low_resource_profile | default(false)) %}
+  beszel-socket-proxy:
+    image: {{ images.socket_proxy }}
+    container_name: llm-hub-red-beszel-socket-proxy
+    restart: unless-stopped
+    mem_limit: 24m
+    cpus: "0.10"
+    pids_limit: 64
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CONTAINERS: "1"
+      LOG_LEVEL: warning
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    ports:
+      - "127.0.0.1:2375:2375/tcp"
+    tmpfs:
+      - /run
+      - /tmp
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:2375/_ping | grep -qx OK"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+{% endif %}
+  beszel-agent:
+    image: {{ images.beszel_agent }}
+    container_name: llm-hub-red-beszel-agent
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    mem_limit: {{ '48m' if nodes[inventory_hostname].low_resource_profile | default(false) else '64m' }}
+    cpus: "0.20"
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+      - apparmor:unconfined
+{% if not (nodes[inventory_hostname].low_resource_profile | default(false)) %}
+    depends_on:
+      beszel-socket-proxy:
+        condition: service_healthy
+{% endif %}
+    network_mode: host
+    environment:
+      LISTEN: 127.0.0.1:45876
+      DISABLE_SSH: "true"
+      HUB_URL: http://{{ nodes[cluster.leader_node].wg_ip }}:{{ services.status.port }}
+      KEY_FILE: /run/secrets/beszel_key
+      TOKEN_FILE: /run/secrets/beszel_token
+      DATA_DIR: /var/lib/beszel-agent
+      SYSTEM_NAME: {{ inventory_hostname }}
+{% if nodes[inventory_hostname].low_resource_profile | default(false) %}
+      DOCKER_HOST: unix:///var/run/docker.sock
+{% else %}
+      DOCKER_HOST: tcp://127.0.0.1:2375
+{% endif %}
+      SKIP_SYSTEMD: "false"
+      SERVICE_PATTERNS: llm-hub-red-*,wg-quick@wg0.service,docker.service,ssh.service
+      GOMEMLIMIT: {{ '36MiB' if nodes[inventory_hostname].low_resource_profile | default(false) else '48MiB' }}
+    volumes:
+      - ./data:/var/lib/beszel-agent
+      - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket:ro
+      - /run/systemd/private:/run/systemd/private:ro
+      - ./secrets/key:/run/secrets/beszel_key:ro
+      - ./secrets/token:/run/secrets/beszel_token:ro
+{% if nodes[inventory_hostname].low_resource_profile | default(false) %}
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+{% endif %}
+    healthcheck:
+      test: ["CMD", "/agent", "health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s

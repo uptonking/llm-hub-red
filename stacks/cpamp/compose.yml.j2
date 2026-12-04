@@ -1,0 +1,43 @@
+name: llm-hub-red-cpamp
+services:
+  cpamp:
+    image: {{ images.cpamp }}
+    container_name: llm-hub-red-cpamp
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: {{ services.cpamp.mem_limit }}
+    cpus: "{{ services.cpamp.cpus }}"
+    pids_limit: {{ services.cpamp.pids_limit }}
+    environment:
+      TZ: {{ cluster.timezone }}
+      HTTP_ADDR: 0.0.0.0:18317
+      USAGE_DB_PATH: /data/usage.sqlite
+      CPA_MANAGER_DATA_KEY_PATH: /data/data.key
+      CPA_MANAGER_ADMIN_KEY: ${CPAMP_ADMIN_KEY}
+      USAGE_COLLECTOR_MODE: auto
+      USAGE_RESP_QUEUE: usage
+      USAGE_RESP_POP_SIDE: right
+      USAGE_BATCH_SIZE: "100"
+      USAGE_POLL_INTERVAL_MS: "500"
+      USAGE_QUERY_LIMIT: "50000"
+      USAGE_CORS_ORIGINS: https://{{ services.cpamp.subdomain }}.{{ cluster.domain }}
+    volumes:
+      - /opt/llm-hub-red/data/cpamp/data:/data
+    networks:
+      cpamp_private:
+      platform_edge:
+        aliases:
+          - cpamp
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18317/health | grep -Fq '\"ok\":true'"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+networks:
+  cpamp_private:
+    name: llm-hub-red-cpamp-private
+  platform_edge:
+    name: platform_edge
+    external: true

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DB="/opt/llm-hub-red/data/woodpecker/woodpecker.sqlite"
+HOST="https://{{ services.woodpecker.subdomain }}.{{ cluster.domain }}"
+[[ -f "$DB" ]] || exit 0
+
+row="$(sqlite3 -separator '|' "$DB" 'select id,hash from users where admin = 1 and hash <> "" order by id limit 1;' 2>/dev/null || true)"
+[[ -n "$row" ]] || exit 0
+user_id="${row%%|*}"
+user_hash="${row#*|}"
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+hdr="$(printf '{"alg":"HS256","typ":"JWT"}' | b64url)"
+pld="$(printf '{"type":"user","user-id":"%s"}' "$user_id" | b64url)"
+sig="$(printf '%s.%s' "$hdr" "$pld" | openssl dgst -sha256 -hmac "$user_hash" -binary | b64url)"
+curl -fsS --max-time 30 -X POST -H "Authorization: Bearer ${hdr}.${pld}.${sig}" "$HOST/api/repos/repair" >/dev/null || true

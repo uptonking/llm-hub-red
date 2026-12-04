@@ -1,0 +1,85 @@
+name: llm-hub-red-woodpecker
+services:
+  woodpecker-server:
+    image: {{ images.woodpecker_server }}
+    container_name: llm-hub-red-woodpecker-server
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: {{ services.woodpecker.mem_limit }}
+    cpus: {{ services.woodpecker.cpus }}
+    pids_limit: {{ services.woodpecker.pids_limit }}
+    expose:
+      - "8000"
+      - "9000"
+    volumes:
+      - /opt/llm-hub-red/data/woodpecker:/var/lib/woodpecker
+    environment:
+      WOODPECKER_OPEN: "false"
+      WOODPECKER_ADMIN: ${WOODPECKER_ADMIN}
+      WOODPECKER_REPO_OWNERS: ${WOODPECKER_REPO_OWNERS}
+      WOODPECKER_HOST: ${WOODPECKER_HOST}
+      WOODPECKER_GITHUB: "true"
+      WOODPECKER_GITHUB_CLIENT: ${WOODPECKER_GITHUB_CLIENT}
+      WOODPECKER_GITHUB_SECRET: ${WOODPECKER_GITHUB_SECRET}
+      WOODPECKER_AGENT_SECRET: ${WOODPECKER_AGENT_SECRET}
+      WOODPECKER_GRPC_SECRET: ${WOODPECKER_GRPC_SECRET}
+      WOODPECKER_DATABASE_DRIVER: sqlite3
+      WOODPECKER_DATABASE_DATASOURCE: /var/lib/woodpecker/woodpecker.sqlite
+      WOODPECKER_DATABASE_MAX_CONNECTIONS: "1"
+      WOODPECKER_DATABASE_IDLE_CONNECTIONS: "1"
+      WOODPECKER_LOG_LEVEL: warn
+      GOMEMLIMIT: 96MiB
+      GOGC: "50"
+    networks:
+      woodpecker_private:
+      platform_edge:
+        aliases:
+          - woodpecker-server
+    healthcheck:
+      test: ["CMD", "/bin/woodpecker-server", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+  woodpecker-agent:
+    image: {{ images.woodpecker_agent }}
+    container_name: llm-hub-red-woodpecker-agent
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: 80m
+    cpus: "0.40"
+    pids_limit: 128
+    depends_on:
+      woodpecker-server:
+        condition: service_healthy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WOODPECKER_SERVER: woodpecker-server:9000
+      WOODPECKER_AGENT_SECRET: ${WOODPECKER_AGENT_SECRET}
+      WOODPECKER_GRPC_SECRET: ${WOODPECKER_GRPC_SECRET}
+      WOODPECKER_MAX_WORKFLOWS: "1"
+      WOODPECKER_HOSTNAME: {{ inventory_hostname }}
+      WOODPECKER_BACKEND: docker
+      WOODPECKER_BACKEND_DOCKER_NETWORK: platform_edge
+      WOODPECKER_BACKEND_DOCKER_VOLUMES: /opt/llm-hub-red/stacks/woodpecker/ci-secrets:/run/ci-secrets:ro
+      GOMEMLIMIT: 60MiB
+      GOGC: "50"
+    networks:
+      - woodpecker_private
+    healthcheck:
+      test: ["CMD", "/bin/woodpecker-agent", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+networks:
+  woodpecker_private:
+    name: llm-hub-red-woodpecker-private
+  platform_edge:
+    name: platform_edge
+    external: true

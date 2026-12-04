@@ -1,0 +1,26 @@
+---
+- name: Render WireGuard wg0 configuration
+  ansible.builtin.template:
+    src: wg0.conf.j2
+    dest: /etc/wireguard/wg0.conf
+    mode: "0600"
+  notify: Restart wg0
+
+- name: Ensure wg-quick@wg0 is enabled and started
+  ansible.builtin.systemd:
+    name: wg-quick@wg0
+    enabled: true
+    state: started
+
+- name: Flush WireGuard restart handler before mesh verification
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify WireGuard mesh ping to all peers
+  ansible.builtin.command: "ping -c 1 -W 2 -M do -s 1252 {{ item.value.wg_ip }}"
+  loop: "{{ nodes | dict2items }}"
+  when: item.key != inventory_hostname
+  register: wireguard_ping_res
+  retries: 5
+  delay: 2
+  until: wireguard_ping_res.rc == 0
+  changed_when: false

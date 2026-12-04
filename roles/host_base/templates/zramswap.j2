@@ -1,0 +1,3 @@
+ALGO=zstd
+PERCENT={{ 40 if nodes[inventory_hostname].low_resource_profile | default(false) else 25 }}
+PRIORITY=100

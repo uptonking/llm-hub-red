@@ -1,0 +1,30 @@
+name: CI Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install sops and age
+        run: |
+          curl -fsSL https://github.com/getsops/sops/releases/download/v3.9.4/sops-v3.9.4.linux.amd64 -o /tmp/sops
+          sudo install -m 0755 /tmp/sops /usr/local/bin/sops
+          curl -fsSL https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-linux-amd64.tar.gz | tar -xz -C /tmp
+          sudo install -m 0755 /tmp/age/age /tmp/age/age-keygen /usr/local/bin/
+      - name: Setup Python and Ansible collections
+        run: |
+          uv sync
+          uv run ansible-galaxy collection install -r requirements.yml
+      - name: Run lint and offline tests
+        run: |
+          chmod +x scripts/tests/*.sh
+          ./scripts/tests/check-code-size.sh
+          uv run ansible-lint
+          uv run ansible-playbook --syntax-check playbooks/bootstrap.yml playbooks/site.yml playbooks/recover.yml playbooks/clash-local.yml
+          ./scripts/tests/run-all.sh --ci

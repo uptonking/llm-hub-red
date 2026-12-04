@@ -1,0 +1,8 @@
+---
+exclude_paths:
+  - .venv/
+  - .cache/
+  - inventory/group_vars/all/secrets.sops.yml
+  - inventory/group_vars/all/proxies.sops.yml
+  - inventory/group_vars/all/cloudflare.yml
+  - stacks/

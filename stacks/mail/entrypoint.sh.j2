@@ -1,0 +1,77 @@
+#!/bin/sh
+set -eu
+
+mkdir -p /var/lib/stalwart/data /etc/stalwart /etc/stalwart/certs
+
+if [ ! -f /etc/stalwart/config.json ] && [ -f /etc/stalwart-template/config.json ]; then
+	cp /etc/stalwart-template/config.json /etc/stalwart/config.json
+fi
+
+sync_certs() {
+	if [ -d /etc/caddy-certificates ]; then
+		cert=$(find /etc/caddy-certificates -name "${MAILER_HOSTNAME}.crt" 2>/dev/null | head -n 1 || true)
+		key=$(find /etc/caddy-certificates -name "${MAILER_HOSTNAME}.key" 2>/dev/null | head -n 1 || true)
+		if [ -n "$cert" ] && [ -n "$key" ]; then
+			cp -f "$cert" /etc/stalwart/certs/tls.crt
+			cp -f "$key" /etc/stalwart/certs/tls.key
+			chmod 600 /etc/stalwart/certs/tls.crt /etc/stalwart/certs/tls.key
+			chown -R stalwart:stalwart /etc/stalwart/certs
+		fi
+	fi
+}
+
+sync_certs
+chown -R stalwart:stalwart /var/lib/stalwart /etc/stalwart
+chmod 700 /var/lib/stalwart/data /etc/stalwart /etc/stalwart/certs
+[ -f /etc/stalwart/config.json ] && chmod 600 /etc/stalwart/config.json
+
+export STALWART_RECOVERY_ADMIN="admin:${MAILER_ADMIN_PASSWORD}"
+export STALWART_HOSTNAME="${MAILER_HOSTNAME}"
+export STALWART_PUBLIC_URL="${MAILER_SITE}"
+export STALWART_RECOVERY_MODE_PORT="8080"
+
+jmap_call() {
+	curl -s --max-time 20 -H "Content-Type: application/json" -H "Authorization: $AUTH_HEADER" -d "$1" http://127.0.0.1:8080/jmap/ 2>/dev/null || true
+}
+
+ensure_allow_net() {
+	net="$1"
+	key="$2"
+	resp="$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:AllowedIp/query",{"accountId":"d333333"},"0"],["x:AllowedIp/get",{"accountId":"d333333","#ids":{"resultOf":"0","name":"x:AllowedIp/query","path":"/ids"},"properties":["id","address"]},"1"]]}')"
+	printf '%s' "$resp" | grep -q "\"address\":\"$net\"" ||
+		jmap_call "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:stalwart:jmap\"],\"methodCalls\":[[\"x:AllowedIp/set\",{\"accountId\":\"d333333\",\"create\":{\"$key\":{\"address\":\"$net\",\"reason\":\"platform internal/proxy net\"}}},\"0\"]]}" >/dev/null
+}
+
+(
+	for _ in $(seq 1 30); do
+		curl -fsS http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1 && break
+		sleep 2
+	done
+
+	if curl -fsS http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then
+		AUTH_HEADER="Basic $(printf 'admin:%s' "$MAILER_ADMIN_PASSWORD" | base64 | tr -d '\n')"
+		RESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Domain/query",{"accountId":"d333333"},"0"]]}')
+		if ! printf '%s' "$RESP" | grep -q '"ids":\["[^"]'; then
+			jmap_call "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:stalwart:jmap\"],\"methodCalls\":[[\"x:Domain/set\",{\"accountId\":\"d333333\",\"create\":{\"d1\":{\"name\":\"${MAILER_DOMAIN}\",\"isEnabled\":true}}},\"0\"]]}" >/dev/null
+		fi
+		if [ -f /etc/stalwart/certs/tls.crt ] && [ -f /etc/stalwart/certs/tls.key ]; then
+			CRESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Certificate/query",{"accountId":"d333333"},"0"]]}')
+			if ! printf '%s' "$CRESP" | grep -q '"ids":\["[^"]'; then
+				jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Certificate/set",{"accountId":"d333333","create":{"c1":{"certificate":{"@type":"File","filePath":"/etc/stalwart/certs/tls.crt"},"privateKey":{"@type":"File","filePath":"/etc/stalwart/certs/tls.key"}}}},"0"]]}' >/dev/null
+			fi
+		fi
+		LRESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:NetworkListener/get",{"accountId":"d333333"},"0"]]}')
+		if ! printf '%s' "$LRESP" | grep -q '"name":"submission"'; then
+			jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:NetworkListener/set",{"accountId":"d333333","create":{"sub587":{"name":"submission","protocol":"smtp","bind":{"[::]:587":true},"useTls":true,"tlsImplicit":false,"maxConnections":300}}},"0"]]}' >/dev/null
+		fi
+		ensure_allow_net "172.16.0.0/12" "proxy-net"
+		ensure_allow_net "{{ cluster.wg_subnet }}" "wg-net"
+	fi
+
+	while true; do
+		sleep 21600
+		sync_certs
+	done
+) &
+
+exec su -s /bin/sh -c 'exec /usr/local/bin/stalwart --config /etc/stalwart/config.json' stalwart

@@ -1,0 +1,58 @@
+name: llm-hub-red-aichorouter
+services:
+  aichorouter:
+    image: {{ images.aichorouter }}
+    container_name: llm-hub-red-aichorouter
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    mem_limit: {{ services.aichorouter.mem_limit }}
+    cpus: "{{ services.aichorouter.cpus }}"
+    pids_limit: {{ services.aichorouter.pids_limit }}
+    entrypoint: ["/bin/bash", "/aichorouter-entrypoint.sh"]
+    command: ["--log-dir", "/app/logs"]
+    environment:
+      TZ: {{ cluster.timezone }}
+      GOMAXPROCS: "1"
+      GOMEMLIMIT: 384MiB
+      GOGC: "50"
+      SQL_DSN: ${SQL_DSN}
+      REDIS_CONN_STRING: ${REDIS_CONN_STRING}
+      SESSION_SECRET: ${AICHOROUTER_SESSION_SECRET}
+      CRYPTO_SECRET: ${AICHOROUTER_CRYPTO_SECRET}
+      PG_HOST: ${PG_HOST}
+      PG_PORT: ${PG_PORT}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      NODE_TYPE: master
+      NODE_NAME: aichorouter
+      SESSION_COOKIE_SECURE: "true"
+      SESSION_COOKIE_TRUSTED_URL: https://{{ services.aichorouter.subdomain }}.{{ cluster.domain }}
+      TRUSTED_PROXIES: 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      SQL_MAX_IDLE_CONNS: "4"
+      SQL_MAX_OPEN_CONNS: "20"
+      SQL_CONN_MAX_LIFETIME: "300"
+      MEMORY_CACHE_ENABLED: "true"
+      ERROR_LOG_ENABLED: "false"
+      BATCH_UPDATE_ENABLED: "false"
+    volumes:
+      - /opt/llm-hub-red/data/aichorouter/data:/data
+      - /opt/llm-hub-red/data/aichorouter/logs:/app/logs
+      - ./entrypoint.sh:/aichorouter-entrypoint.sh:ro
+    networks:
+      aichorouter_private:
+      platform_edge:
+        aliases:
+          - aichorouter
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/api/status | grep -q '\"success\":true'"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+networks:
+  aichorouter_private:
+    name: llm-hub-red-aichorouter-private
+  platform_edge:
+    name: platform_edge
+    external: true

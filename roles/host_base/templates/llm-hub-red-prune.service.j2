@@ -1,0 +1,10 @@
+[Unit]
+Description=Prune unused Docker images and build cache for llm-hub-red
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Nice=19
+ExecStart=/usr/bin/docker image prune -f --filter until=168h
+ExecStart=/usr/bin/docker builder prune -f --filter until=168h

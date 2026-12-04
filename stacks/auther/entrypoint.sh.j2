@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+umask 077
+
+if [ ! -s /config/users_database.yml ]; then
+	digest="$(authelia crypto hash generate argon2 --memory 65536 --iterations 3 --parallelism 1 --password "$AUTHER_BOOTSTRAP_ADMIN_PASSWORD" --no-confirm | sed -n 's/^Digest: //p')"
+	[ -n "$digest" ] || {
+		printf 'auther-entrypoint: failed to generate admin digest\n' >&2
+		exit 1
+	}
+	{
+		printf 'users:\n'
+		printf '  admin:\n'
+		printf '    displayname: Admin\n'
+		printf '    password: %s\n' "$digest"
+		printf '    email: {{ cluster.acme_email }}\n'
+		printf '    groups:\n'
+		printf '      - admins\n'
+	} >/config/users_database.yml.tmp
+	mv /config/users_database.yml.tmp /config/users_database.yml
+fi
+
+if [ ! -s /config/oidc-rsa-private.pem ]; then
+	authelia crypto pair rsa generate --bits 2048 --directory /config --file.private-key oidc-rsa-private.pem --file.public-key oidc-rsa-public.pem >/dev/null
+fi
+
+mkdir -p /run/auther
+{
+	printf 'identity_providers:\n  oidc:\n    jwks:\n      - key: |\n'
+	sed 's/^/          /' /config/oidc-rsa-private.pem
+} >/run/auther/jwks.yml
+
+cp /config-template/clients.yml /run/auther/clients.yml
+for placeholder in $(sed -n 's/.*\(__AUTHER_OIDC_[A-Z0-9_]*_CLIENT_SECRET__\).*/\1/p' /run/auther/clients.yml | sort -u); do
+	var_name="${placeholder#__}"
+	var_name="${var_name%__}"
+	eval "secret=\${$var_name:-}"
+	[ -n "$secret" ] || exit 1
+	digest="$(authelia crypto hash generate pbkdf2 --password "$secret" --no-confirm | sed -n 's/^Digest: //p')"
+	sed -i "s|$placeholder|$digest|g" /run/auther/clients.yml
+done
+
+exec authelia "$@"

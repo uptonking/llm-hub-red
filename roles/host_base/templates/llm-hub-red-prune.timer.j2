@@ -1,0 +1,9 @@
+[Unit]
+Description=Periodic Docker disk cleanup for llm-hub-red
+
+[Timer]
+OnCalendar={{ 'daily' if nodes[inventory_hostname].low_resource_profile | default(false) else 'weekly' }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

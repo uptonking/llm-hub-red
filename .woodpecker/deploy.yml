@@ -1,0 +1,28 @@
+when:
+  - event:
+      - push
+      - manual
+    branch: main
+
+labels:
+  hostname: euleader
+
+steps:
+  - name: deploy
+    image: ghcr.io/uptonking/llm-hub-red-runner:latest
+    environment:
+      CI: woodpecker
+      SOPS_AGE_KEY_FILE: /run/ci-secrets/age.key
+      ANSIBLE_PRIVATE_KEY_FILE: /run/ci-secrets/deploy_id_ed25519
+      ANSIBLE_HOST_KEY_CHECKING: "False"
+    commands:
+      - chmod +x scripts/tests/*.sh
+      - ./scripts/tests/check-code-size.sh
+      - TAGS="$(python3 scripts/ci-select-tags.py "${CI_PREV_COMMIT_SHA:-HEAD~1}")"
+      - echo "Selected Ansible tags=$TAGS"
+      - |
+        if [ "$TAGS" = "none" ]; then
+          echo "No deployable changes detected; skipping deployment."
+          exit 0
+        fi
+        ansible-playbook playbooks/site.yml -e ci_on_leader=true --tags "$TAGS"

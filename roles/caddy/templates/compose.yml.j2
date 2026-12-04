@@ -1,0 +1,40 @@
+name: llm-hub-red-caddy
+services:
+  caddy:
+    image: {{ images.caddy }}
+    container_name: llm-hub-red-caddy
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    mem_limit: {{ '96m' if nodes[inventory_hostname].low_resource_profile | default(false) else '128m' }}
+    cpus: {{ '0.35' if nodes[inventory_hostname].low_resource_profile | default(false) else '0.50' }}
+    pids_limit: 128
+    environment:
+      TZ: {{ cluster.timezone }}
+      GOMEMLIMIT: {{ '72MiB' if nodes[inventory_hostname].low_resource_profile | default(false) else '96MiB' }}
+      GOGC: "50"
+    ports:
+      - "0.0.0.0:80:80/tcp"
+{% if inventory_hostname == cluster.leader_node or (services.mail.enabled and services.mail.node == inventory_hostname) %}
+      - "0.0.0.0:443:443/tcp"
+{% endif %}
+{% if inventory_hostname != cluster.leader_node %}
+      - "{{ nodes[inventory_hostname].wg_ip }}:{{ cluster.worker_http_port }}:8080/tcp"
+{% endif %}
+      - "127.0.0.1:{{ cluster.masquerade_http_port }}:8081/tcp"
+    volumes:
+      - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data:/data
+      - ./caddy-config:/config
+    networks:
+      - platform_edge
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+networks:
+  platform_edge:
+    name: platform_edge
+    external: true

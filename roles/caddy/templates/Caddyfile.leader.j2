@@ -1,0 +1,85 @@
+{
+	email {{ cluster.acme_email }}
+	log {
+		level WARN
+		format json
+	}
+	servers {
+		protocols h1 h2
+		trusted_proxies static {{ cloudflare_ipv4_ranges | join(' ') }} {{ cloudflare_ipv6_ranges | join(' ') }}
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+(common_proxy) {
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+}
+
+(forward_verified_client_ip) {
+	header_up CF-Connecting-IP {client_ip}
+	header_up X-Forwarded-For {client_ip}
+	header_up X-Real-IP {client_ip}
+}
+
+http://:8081 {
+	respond "Welcome" 200
+}
+
+{% if nodes[cluster.leader_node].proxies.hy2 | default(false) %}
+{{ nodes[cluster.leader_node].proxy_name }}.{{ cluster.domain }} {
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+	respond "OK" 200
+}
+{% endif %}
+
+{% set leader_upstreams = {'status': 'beszel-hub', 'woodpecker': 'woodpecker-server', 'auther': 'auther'} %}
+{% for sname, svc in services.items() %}
+{% if svc.enabled and svc.subdomain and svc.exposure != 'direct_and_proxy' %}
+{{ svc.subdomain }}.{{ cluster.domain }} {
+	import common_proxy
+{% if sname == 'aichorouter' %}
+	@api_noslash path /api/log /api/channel
+	rewrite @api_noslash {http.request.uri.path}/
+{% endif %}
+{% if svc.node == cluster.leader_node %}
+	reverse_proxy {{ leader_upstreams.get(sname, sname) }}:{{ svc.port }} {
+		flush_interval -1
+		import forward_verified_client_ip
+{% if sname == 'auther' %}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto {scheme}
+{% endif %}
+	}
+{% else %}
+	reverse_proxy http://{{ nodes[svc.node].wg_ip }}:{{ cluster.worker_http_port }} {
+		flush_interval -1
+		header_up Host {host}
+		import forward_verified_client_ip
+{% if svc.health_path %}
+		health_uri {{ svc.health_path }}
+		health_interval 15s
+		health_timeout 5s
+		health_headers {
+			Host {{ svc.subdomain }}.{{ cluster.domain }}
+		}
+{% endif %}
+	}
+{% endif %}
+	handle_errors {
+		@upstream_down expression `{http.error.status_code} >= 500`
+		respond @upstream_down "{{ sname }} unavailable" 503
+	}
+}
+
+{% endif %}
+{% endfor %}

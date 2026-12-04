@@ -1,0 +1,11 @@
+when:
+  - event: pull_request
+
+steps:
+  - name: validate
+    image: ghcr.io/uptonking/llm-hub-red-runner:latest
+    commands:
+      - chmod +x scripts/tests/*.sh
+      - ./scripts/tests/check-code-size.sh
+      - ansible-playbook --syntax-check playbooks/bootstrap.yml playbooks/site.yml playbooks/recover.yml
+      - ./scripts/tests/run-all.sh --ci

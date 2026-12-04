@@ -1,0 +1,110 @@
+---
+- name: Deploy Beszel Hub on leader
+  when: inventory_hostname == cluster.leader_node and services.status.enabled
+  block:
+    - name: Ensure beszel-hub stack and data directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - /opt/llm-hub-red/stacks/beszel-hub
+        - /opt/llm-hub-red/data/beszel-hub
+
+    - name: Render beszel-hub .env
+      ansible.builtin.template:
+        src: hub.env.j2
+        dest: /opt/llm-hub-red/stacks/beszel-hub/.env
+        mode: "0600"
+      no_log: true
+
+    - name: Render beszel-hub compose.yml
+      ansible.builtin.template:
+        src: hub-compose.yml.j2
+        dest: /opt/llm-hub-red/stacks/beszel-hub/compose.yml
+        mode: "0644"
+
+    - name: Write beszel-hub state_paths.txt
+      ansible.builtin.copy:
+        dest: /opt/llm-hub-red/stacks/beszel-hub/state_paths.txt
+        mode: "0644"
+        content: |
+          data.db
+
+    - name: Start beszel-hub
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/beszel-hub
+        state: present
+        pull: policy
+        wait: true
+        wait_timeout: 90
+        remove_orphans: true
+
+    - name: Mark beszel-hub initialized
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/state/beszel-hub.initialized
+        state: touch
+        mode: "0600"
+        modification_time: preserve
+        access_time: preserve
+
+- name: Ensure Beszel Hub universal token and retrieve hub SSH public key
+  when: services.status.enabled
+  run_once: true
+  delegate_to: "{{ cluster.leader_node }}"
+  no_log: true
+  ansible.builtin.shell: |
+    set -euo pipefail
+    hub="http://127.0.0.1:{{ services.status.port }}"
+    payload="$(jq -n --arg identity "$BESZEL_EMAIL" --arg password "$BESZEL_PASS" '{identity:$identity,password:$password}')"
+    auth="$(curl -fsS --retry 10 --retry-delay 2 --max-time 15 -H 'Content-Type: application/json' \
+      -d "$payload" "$hub/api/collections/users/auth-with-password" | jq -er '.token')"
+    curl -fsS -H "Authorization: $auth" \
+      "$hub/api/beszel/universal-token?enable=1&permanent=1&token=$BESZEL_AGENT_TOKEN" >/dev/null
+    curl -fsS -H "Authorization: $auth" "$hub/api/beszel/info" | jq -er '.key'
+  args:
+    executable: /bin/bash
+  environment:
+    BESZEL_EMAIL: "{{ beszel.admin_email }}"
+    BESZEL_PASS: "{{ beszel.admin_password }}"
+    BESZEL_AGENT_TOKEN: "{{ beszel.agent_token }}"
+  register: beszel_hub_key_cmd
+  changed_when: false
+
+- name: Deploy Beszel Agent on node
+  when: services.status.enabled
+  block:
+    - name: Ensure beszel-agent stack directories exist
+      ansible.builtin.file:
+        path: "/opt/llm-hub-red/stacks/beszel-agent/{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - ""
+        - data
+        - secrets
+
+    - name: Write beszel-agent key and token files
+      ansible.builtin.copy:
+        dest: "/opt/llm-hub-red/stacks/beszel-agent/secrets/{{ item.name }}"
+        content: "{{ item.value }}\n"
+        mode: "0600"
+      loop:
+        - { name: "key", value: "{{ beszel_hub_key_cmd.stdout | trim }}" }
+        - { name: "token", value: "{{ beszel.agent_token }}" }
+      no_log: true
+
+    - name: Render beszel-agent compose.yml
+      ansible.builtin.template:
+        src: agent-compose.yml.j2
+        dest: /opt/llm-hub-red/stacks/beszel-agent/compose.yml
+        mode: "0644"
+
+    - name: Start beszel-agent
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/beszel-agent
+        state: present
+        pull: policy
+        wait: true
+        wait_timeout: 60
+        remove_orphans: true

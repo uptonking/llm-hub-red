@@ -1,0 +1,42 @@
+name: llm-hub-red-aichor
+services:
+  aichor:
+    image: {{ images.aichor }}
+    container_name: llm-hub-red-aichor
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: {{ services.aichor.mem_limit }}
+    cpus: "{{ services.aichor.cpus }}"
+    pids_limit: {{ services.aichor.pids_limit }}
+    environment:
+      TZ: {{ cluster.timezone }}
+      PASEO_HOME: /home/paseo/.paseo
+      PASEO_LISTEN: 0.0.0.0:6767
+      PASEO_PASSWORD: ${AICHOR_PASSWORD}
+      PASEO_HOSTNAMES: .{{ cluster.domain }}
+      PASEO_WEB_UI_ENABLED: "true"
+      PASEO_LOG_LEVEL: warn
+      PASEO_LOG_FORMAT: json
+      PASEO_TRUSTED_PROXIES: loopback,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16
+      PASEO_CORS_ORIGINS: https://{{ services.aichor.subdomain }}.{{ cluster.domain }}
+    volumes:
+      - /opt/llm-hub-red/data/aichor/home:/home/paseo
+      - /opt/llm-hub-red/data/aichor/workspace:/workspace
+    networks:
+      aichor_private:
+      platform_edge:
+        aliases:
+          - aichor
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:6767/api/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+networks:
+  aichor_private:
+    name: llm-hub-red-aichor-private
+  platform_edge:
+    name: platform_edge
+    external: true

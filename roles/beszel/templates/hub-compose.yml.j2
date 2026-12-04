@@ -1,0 +1,40 @@
+name: llm-hub-red-beszel-hub
+services:
+  beszel-hub:
+    image: {{ images.beszel_hub }}
+    container_name: llm-hub-red-beszel-hub
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: {{ services.status.mem_limit }}
+    cpus: {{ services.status.cpus }}
+    pids_limit: {{ services.status.pids_limit }}
+    ports:
+      - "127.0.0.1:{{ services.status.port }}:8090/tcp"
+      - "{{ nodes[cluster.leader_node].wg_ip }}:{{ services.status.port }}:8090/tcp"
+    environment:
+      APP_URL: ${BESZEL_APP_URL}
+      DISABLE_PASSWORD_AUTH: "false"
+      USER_CREATION: "false"
+      USER_EMAIL: ${BESZEL_USER_EMAIL}
+      USER_PASSWORD: ${BESZEL_USER_PASSWORD}
+      CHECK_UPDATES: "false"
+      CONTAINER_DETAILS: "true"
+      GOMEMLIMIT: 60MiB
+      GOGC: "50"
+    volumes:
+      - /opt/llm-hub-red/data/beszel-hub:/beszel_data
+    networks:
+      platform_edge:
+        aliases:
+          - beszel-hub
+    healthcheck:
+      test: ["CMD", "/beszel", "health", "--url", "http://127.0.0.1:8090"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+networks:
+  platform_edge:
+    name: platform_edge
+    external: true

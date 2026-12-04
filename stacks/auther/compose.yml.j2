@@ -1,0 +1,44 @@
+name: llm-hub-red-auther
+services:
+  auther:
+    image: {{ images.auther }}
+    container_name: llm-hub-red-auther
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid
+      - /run/auther:size=4m,noexec,nosuid
+    mem_limit: {{ services.auther.mem_limit }}
+    cpus: "{{ services.auther.cpus }}"
+    pids_limit: {{ services.auther.pids_limit }}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      AUTHELIA_LOG_LEVEL: warn
+      AUTHELIA_SESSION_SECRET: ${AUTHER_SESSION_SECRET}
+      AUTHELIA_STORAGE_ENCRYPTION_KEY: ${AUTHER_STORAGE_ENCRYPTION_KEY}
+      AUTHELIA_JWT_SECRET: ${AUTHER_JWT_SECRET}
+      AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET: ${AUTHER_OIDC_HMAC_SECRET}
+      X_AUTHELIA_HEALTHCHECK: "true"
+      AUTHER_BOOTSTRAP_ADMIN_PASSWORD: ${AUTHER_BOOTSTRAP_ADMIN_PASSWORD}
+      AUTHER_OIDC_GTEA_CLIENT_SECRET: ${AUTHER_OIDC_GTEA_CLIENT_SECRET}
+      GOMEMLIMIT: 96MiB
+      GOGC: "50"
+    volumes:
+      - /opt/llm-hub-red/data/auther/config:/config
+      - ./configuration.yml:/config-template/configuration.yml:ro
+      - ./clients.yml:/config-template/clients.yml:ro
+      - ./entrypoint.sh:/auther-entrypoint.sh:ro
+    networks:
+      platform_edge:
+        aliases:
+          - auther
+    entrypoint: ["/bin/sh", "/auther-entrypoint.sh"]
+    command: ["--config", "/config-template/configuration.yml", "--config", "/run/auther/jwks.yml", "--config", "/run/auther/clients.yml"]
+networks:
+  platform_edge:
+    name: platform_edge
+    external: true

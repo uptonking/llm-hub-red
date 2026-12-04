@@ -1,0 +1,36 @@
+---
+- name: Ensure caddy stack directories exist
+  ansible.builtin.file:
+    path: "/opt/llm-hub-red/stacks/caddy/{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - ""
+    - config
+    - data
+    - caddy-config
+
+- name: Render Caddyfile
+  ansible.builtin.template:
+    src: "{{ 'Caddyfile.leader.j2' if inventory_hostname == cluster.leader_node else 'Caddyfile.worker.j2' }}"
+    dest: /opt/llm-hub-red/stacks/caddy/config/Caddyfile
+    mode: "0644"
+  notify: Reload caddy
+
+- name: Render caddy docker-compose.yml
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: /opt/llm-hub-red/stacks/caddy/compose.yml
+    mode: "0644"
+
+- name: Deploy caddy stack
+  community.docker.docker_compose_v2:
+    project_src: /opt/llm-hub-red/stacks/caddy
+    state: present
+    pull: policy
+    wait: true
+    wait_timeout: 60
+    remove_orphans: true
+
+- name: Flush caddy reload handler
+  ansible.builtin.meta: flush_handlers

@@ -1,0 +1,221 @@
+cluster:
+  name: llm-hub-red
+  domain: aichorage.dpdns.org
+  acme_email: admin@aichorage.dpdns.org
+  timezone: Asia/Shanghai
+  leader_node: euleader
+  wg_subnet: 10.77.0.0/24
+  wg_prefix: 10.77.0
+  wg_port: 20000
+  wg_mtu: 1280
+  worker_http_port: 8080
+  masquerade_http_port: 8081
+  proxy_defaults:
+    hy2_port: 443
+    hy2_hop_range: "20001-30000"
+    vless_port: 8443
+    reality_servername: www.yahoo.com
+    reality_dest: www.yahoo.com:443
+
+nodes:
+  euleader:
+    public_ip: 151.242.127.35
+    wg_ip: 10.77.0.10
+    proxy_name: euverge0
+    ram_mb: 929
+    low_resource_profile: true
+    hy2_hop_range: "20001-20022"
+    proxies:
+      vless: true
+      hy2: true
+  euworker_1:
+    public_ip: 37.114.48.113
+    wg_ip: 10.77.0.11
+    proxy_name: euverge1
+    ram_mb: 1971
+    low_resource_profile: false
+    proxies:
+      vless: true
+      hy2: true
+  euworker_2:
+    public_ip: 185.45.194.24
+    wg_ip: 10.77.0.12
+    proxy_name: euverge2
+    ram_mb: 1964
+    low_resource_profile: false
+    proxies:
+      vless: true
+      hy2: true
+  euworker_3:
+    public_ip: 195.170.172.228
+    wg_ip: 10.77.0.13
+    proxy_name: euverge3
+    ram_mb: 1973
+    low_resource_profile: false
+    proxies:
+      vless: true
+      hy2: true
+  euworker_4:
+    public_ip: 62.105.222.178
+    wg_ip: 10.77.0.14
+    proxy_name: euverge4
+    ram_mb: 3922
+    low_resource_profile: false
+    proxies:
+      vless: true
+      hy2: true
+
+services:
+  status:
+    enabled: true
+    node: euleader
+    subdomain: status
+    exposure: leader_local
+    port: 8090
+    health_path: /api/health
+    mem_limit: 80m
+    cpus: "0.35"
+    pids_limit: 128
+    state_paths:
+      - beszel_data/data.db
+  woodpecker:
+    enabled: true
+    node: euleader
+    subdomain: ci
+    exposure: leader_local
+    port: 8000
+    health_path: /healthz
+    mem_limit: 128m
+    cpus: "0.50"
+    pids_limit: 256
+    state_paths:
+      - data/woodpecker.sqlite
+  auther:
+    enabled: true
+    node: euleader
+    subdomain: auther
+    exposure: leader_local
+    port: 9091
+    health_path: /api/health
+    mem_limit: 128m
+    cpus: "0.40"
+    pids_limit: 128
+    state_paths:
+      - config/db.sqlite3
+      - config/oidc-rsa-private.pem
+  postgres:
+    enabled: true
+    node: euworker_1
+    subdomain: ""
+    exposure: internal_wg
+    port: 5432
+    health_path: ""
+    mem_limit: 512m
+    cpus: "0.75"
+    pids_limit: 256
+    state_paths:
+      - pgdata/PG_VERSION
+  redis:
+    enabled: true
+    node: euworker_2
+    subdomain: ""
+    exposure: internal_wg
+    port: 6379
+    health_path: ""
+    mem_limit: 256m
+    cpus: "0.40"
+    pids_limit: 128
+    state_paths:
+      - data/appendonlydir
+  gtea:
+    enabled: true
+    node: euworker_2
+    subdomain: gtea
+    exposure: leader_proxy
+    port: 3000
+    health_path: /api/v1/version
+    mem_limit: 512m
+    cpus: "0.60"
+    pids_limit: 256
+    state_paths:
+      - data/gitea/gitea.db
+  aichorouter:
+    enabled: true
+    node: euworker_3
+    subdomain: aichorouter
+    exposure: leader_proxy
+    port: 3000
+    health_path: /api/status
+    mem_limit: 512m
+    cpus: "0.80"
+    pids_limit: 256
+    state_paths: []
+  cpapi:
+    enabled: true
+    node: euworker_3
+    subdomain: cpapi
+    exposure: leader_proxy
+    port: 8317
+    health_path: /healthz
+    mem_limit: 256m
+    cpus: "0.30"
+    pids_limit: 128
+    state_paths:
+      - runtime/config.yaml
+  cpamp:
+    enabled: true
+    node: euworker_3
+    subdomain: cpamp
+    exposure: leader_proxy
+    port: 18317
+    health_path: /health
+    mem_limit: 256m
+    cpus: "0.30"
+    pids_limit: 128
+    state_paths:
+      - data/usage.sqlite
+  mail:
+    enabled: true
+    node: euworker_3
+    subdomain: mail
+    exposure: direct_and_proxy
+    port: 8080
+    health_path: /healthz/live
+    mem_limit: 512m
+    cpus: "0.80"
+    pids_limit: 256
+    direct_ports:
+      - "25/tcp"
+      - "443/tcp"
+      - "465/tcp"
+      - "587/tcp"
+      - "993/tcp"
+      - "4190/tcp"
+    state_paths:
+      - data
+    dkim_records:
+      - selector: "v1-rsa-20261204._domainkey"
+        value: "\
+          v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\
+          5PoGmlwAuUAX1pYwTiDqiTlhN0prWb1Vl0tPOnzW+tySOceUjzjkvJrvi+Lz9\
+          zYlLv18jZ7FrNYmAMYGvPqse2NaGwFifGLUxYOf35S4Pu34+87/eZu99CrnHG\
+          2eXSipErrzBZu41sK8fvkphML4CVFICobe5MLZ6MorjiClle1bdPPLmjYcWlwi\
+          kDHmf/O1X1z/ceJ5nYbFTCw1bZ6RJ7toYdE2czRYXh37rLQyuYuWLjR5wARRtg\
+          UXcfWeVIJiaG9KA5HVTn6AeR1uIfIojimEVqhNLMKmrGE/pK50i3LVjMXiqNGH\
+          twcRVZOJpkQodmF2ZJtTZQYZX3xMRqTxTwIDAQAB"
+      - selector: "v1-ed25519-20261204._domainkey"
+        value: "v=DKIM1; k=ed25519; p=hi0pmogyYIiISR80Umxq+7s6e3Rb9Z1K0asTI6+pw7w="
+  aichor:
+    enabled: false
+    node: euworker_4
+    subdomain: aichor
+    exposure: leader_proxy
+    port: 6767
+    health_path: /api/health
+    mem_limit: 900m
+    cpus: "0.80"
+    pids_limit: 384
+    state_paths:
+      - home/.paseo/server-id
+      - home/.paseo/daemon-keypair.json
+      - home/.paseo/config.json

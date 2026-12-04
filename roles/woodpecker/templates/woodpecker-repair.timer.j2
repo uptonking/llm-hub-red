@@ -1,0 +1,9 @@
+[Unit]
+Description=Periodic Woodpecker webhook repair
+
+[Timer]
+OnBootSec=180s
+OnUnitActiveSec=12h
+
+[Install]
+WantedBy=timers.target

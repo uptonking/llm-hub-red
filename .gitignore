@@ -1,0 +1,11 @@
+.venv/
+.cache/
+__pycache__/
+*.pyc
+*.bak.*
+*.tmp
+.DS_Store
+.env
+*.local.env
+/tmp/
+!inventory/group_vars/all/*.sops.yml

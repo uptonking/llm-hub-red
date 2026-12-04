@@ -1,0 +1,18 @@
+---
+- name: Verify live proxies via Mihomo and update local Clash config
+  hosts: localhost
+  gather_facts: false
+  vars:
+    clash_config_path: "{{ lookup('env', 'CLASH_CONFIG_PATH') | default(lookup('env', 'HOME') + '/.config/clash.meta/verge2609.yaml', true) }}"
+  tasks:
+    - name: Verify all 10 live proxies and update {{ clash_config_path }}
+      ansible.builtin.command:
+        cmd: "{{ ansible_playbook_python }} {{ playbook_dir }}/../scripts/sync-clash.py --config {{ clash_config_path }}"
+        stdin: "{{ {'cluster': cluster, 'nodes': nodes, 'proxy_secrets': proxy_secrets} | to_json }}"
+      no_log: false
+      register: clash_res
+      changed_when: "'UPDATED' in clash_res.stdout"
+
+    - name: Print Clash sync result
+      ansible.builtin.debug:
+        var: clash_res.stdout_lines

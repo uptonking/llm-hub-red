@@ -1,0 +1,112 @@
+name: llm-hub-red-cpapi
+services:
+  cpapi:
+    image: {{ images.cpapi }}
+    container_name: llm-hub-red-cpapi
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    mem_limit: {{ services.cpapi.mem_limit }}
+    cpus: "{{ services.cpapi.cpus }}"
+    pids_limit: {{ services.cpapi.pids_limit }}
+    environment:
+      TZ: {{ cluster.timezone }}
+      GOMAXPROCS: "1"
+      GOMEMLIMIT: 192MiB
+      WRITABLE_PATH: /runtime
+    working_dir: /CLIProxyAPI
+    command:
+      - sh
+      - -eu
+      - -c
+      - >-
+        mkdir -p /runtime/auths /runtime/plugins;
+        seed=/run/configs/cpapi_config_seed;
+        config=/runtime/config.yaml;
+        seed_hash_file=/runtime/.config-seed.sha256;
+        seed_hash="$$(sha256sum "$$seed" | awk '{print $$1}')";
+        current_hash="$$(sed -n '1p' "$$seed_hash_file" 2>/dev/null || true)";
+        if [ ! -f "$$config" ] || [ "$$seed_hash" != "$$current_hash" ]; then
+          [ -f "$$config" ] && cp "$$config" "$$config.backup.$$(date -u +%Y%m%dT%H%M%SZ)";
+          cp "$$seed" "$$config.tmp"; chmod 600 "$$config.tmp"; mv -f "$$config.tmp" "$$config";
+          printf '%s\n' "$$seed_hash" >"$$seed_hash_file"; chmod 600 "$$seed_hash_file";
+        fi;
+        exec ./CLIProxyAPI --config /runtime/config.yaml
+    configs:
+      - source: cpapi_config_seed
+        target: /run/configs/cpapi_config_seed
+    volumes:
+      - /opt/llm-hub-red/data/cpapi/runtime:/runtime
+    networks:
+      cpapi_private:
+      platform_edge:
+        aliases:
+          - cpapi
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /runtime/config.yaml && kill -0 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+  health-probe:
+    image: {{ images.health_probe }}
+    container_name: llm-hub-red-cpapi-probe
+    restart: unless-stopped
+    mem_limit: 16m
+    cpus: "0.05"
+    pids_limit: 32
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh"]
+    command: ["-eu", "-c", "while :; do sleep 3600; done"]
+    tmpfs:
+      - /tmp
+    depends_on:
+      cpapi:
+        condition: service_started
+    networks:
+      - cpapi_private
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://cpapi:8317/healthz | grep -q '\"status\":\"ok\"'"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+configs:
+  cpapi_config_seed:
+    content: |
+      host: ""
+      port: 8317
+      tls:
+        enable: false
+      remote-management:
+        allow-remote: true
+        secret-key: "${CPAPI_MANAGEMENT_KEY}"
+        disable-control-panel: false
+        disable-auto-update-panel: true
+      auth-dir: "/runtime/auths"
+      api-keys:
+        - "${CPAPI_API_KEY}"
+      debug: false
+      pprof:
+        enable: false
+      plugins:
+        enabled: true
+        dir: "/runtime/plugins"
+      commercial-mode: true
+      logging-to-file: true
+      logs-max-total-size-mb: 50
+      error-logs-max-files: 5
+      request-log: false
+      usage-statistics-enabled: false
+      request-retry: 1
+      max-retry-credentials: 2
+      max-retry-interval: 15
+      save-cooldown-status: false
+networks:
+  cpapi_private:
+    name: llm-hub-red-cpapi-private
+  platform_edge:
+    name: platform_edge
+    external: true

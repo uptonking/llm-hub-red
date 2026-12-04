@@ -1,0 +1,89 @@
+---
+- name: Set proxy node variables
+  ansible.builtin.set_fact:
+    proxy_node: "{{ nodes[inventory_hostname] }}"
+    proxy_sec: "{{ proxy_secrets[inventory_hostname] }}"
+    proxy_fqdn: "{{ nodes[inventory_hostname].proxy_name }}.{{ cluster.domain }}"
+
+- name: Deploy Hysteria2 proxy stack (proxy-hy2)
+  when: proxy_node.proxies.hy2 | default(false)
+  block:
+    - name: Wait for Caddy HTTP-01 certificate for {{ proxy_fqdn }}
+      ansible.builtin.wait_for:
+        path: "/opt/llm-hub-red/stacks/caddy/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/{{ proxy_fqdn }}/{{ proxy_fqdn }}.crt"
+        timeout: 120
+
+    - name: Ensure proxy-hy2 directory exists
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/stacks/proxy-hy2
+        state: directory
+        mode: "0700"
+
+    - name: Render proxy-hy2 config.yaml
+      ansible.builtin.template:
+        src: hy2-config.yaml.j2
+        dest: /opt/llm-hub-red/stacks/proxy-hy2/config.yaml
+        mode: "0600"
+      no_log: true
+      register: proxy_hy2_cfg
+
+    - name: Render proxy-hy2 compose.yml
+      ansible.builtin.template:
+        src: hy2-compose.yml.j2
+        dest: /opt/llm-hub-red/stacks/proxy-hy2/compose.yml
+        mode: "0644"
+
+    - name: Start proxy-hy2
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/proxy-hy2
+        state: present
+        pull: policy
+        recreate: "{{ 'always' if proxy_hy2_cfg.changed else 'auto' }}"
+        remove_orphans: true
+
+    - name: Verify Hysteria2 UDP listener on port {{ cluster.proxy_defaults.hy2_port }}
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ss -unlp | grep -q ':{{ cluster.proxy_defaults.hy2_port }} '
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+- name: Deploy Xray VLESS/Reality/Vision proxy stack (proxy-vless)
+  when: proxy_node.proxies.vless | default(false)
+  block:
+    - name: Ensure proxy-vless directory exists
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/stacks/proxy-vless
+        state: directory
+        mode: "0755"
+
+    - name: Render proxy-vless config.json
+      ansible.builtin.template:
+        src: vless-config.json.j2
+        dest: /opt/llm-hub-red/stacks/proxy-vless/config.json
+        owner: "65532"
+        group: "65532"
+        mode: "0600"
+      no_log: true
+      register: proxy_vless_cfg
+
+    - name: Render proxy-vless compose.yml
+      ansible.builtin.template:
+        src: vless-compose.yml.j2
+        dest: /opt/llm-hub-red/stacks/proxy-vless/compose.yml
+        mode: "0644"
+
+    - name: Start proxy-vless
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/proxy-vless
+        state: present
+        pull: policy
+        recreate: "{{ 'always' if proxy_vless_cfg.changed else 'auto' }}"
+        remove_orphans: true
+
+    - name: Verify Xray VLESS TCP listener on port {{ cluster.proxy_defaults.vless_port }}
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ cluster.proxy_defaults.vless_port }}"
+        timeout: 30

@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Live-probe all euverge* proxies via Mihomo and update Clash Verge YAML."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedSeq
+
+MIHOMO_CANDIDATES = [
+    "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo",
+    shutil.which("mihomo") or "",
+    shutil.which("verge-mihomo") or "",
+]
+
+
+def find_mihomo() -> str:
+    for candidate in MIHOMO_CANDIDATES:
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    raise SystemExit("Unable to locate verge-mihomo or mihomo binary")
+
+
+def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[dict[str, Any]], list[str]]:
+    cluster = payload["cluster"]
+    nodes = payload["nodes"]
+    psec = payload["proxy_secrets"]
+    domain = cluster["domain"]
+    pdef = cluster["proxy_defaults"]
+
+    hosts_map: dict[str, str] = {}
+    proxies: list[dict[str, Any]] = []
+    direct_domains: list[str] = []
+
+    for nname, node in nodes.items():
+        pname = node["proxy_name"]
+        fqdn = f"{pname}.{domain}"
+        sec = psec[nname]
+        hosts_map[fqdn] = node["public_ip"]
+        direct_domains.append(fqdn)
+
+        if node["proxies"].get("vless"):
+            p = {
+                "name": pname,
+                "type": "vless",
+                "server": fqdn,
+                "port": int(pdef["vless_port"]),
+                "uuid": sec["vless_uuid"],
+                "network": "tcp",
+                "udp": True,
+                "packet-encoding": "xudp",
+                "tls": True,
+                "servername": pdef["reality_servername"],
+                "flow": "xtls-rprx-vision",
+                "client-fingerprint": "chrome",
+                "reality-opts": {
+                    "public-key": sec["reality_public_key"],
+                    "short-id": sec["reality_short_id"],
+                },
+                "tfo": False,
+            }
+            proxies.append(p)
+
+        if node["proxies"].get("hy2"):
+            hop_range = node.get("hy2_hop_range", pdef["hy2_hop_range"])
+            p = {
+                "name": f"{pname}-hy2",
+                "type": "hysteria2",
+                "server": fqdn,
+                "port": int(pdef["hy2_port"]),
+                "ports": str(hop_range),
+                "hop-interval": 30,
+                "password": sec["hy2_password"],
+                "udp": True,
+                "sni": fqdn,
+            }
+            proxies.append(p)
+
+    return hosts_map, proxies, direct_domains
+
+
+def probe_proxies_live(mihomo_bin: str, hosts_map: dict[str, str], proxies: list[dict[str, Any]]) -> None:
+    with tempfile.TemporaryDirectory(prefix="mihomo-probe-") as tmpdir:
+        tmp = Path(tmpdir)
+        cfg = {
+            "mixed-port": 17895,
+            "mode": "rule",
+            "log-level": "warning",
+            "external-controller": "127.0.0.1:19095",
+            "hosts": hosts_map,
+            "dns": {
+                "enable": True,
+                "use-hosts": True,
+                "nameserver": ["119.29.29.29", "223.5.5.5"],
+            },
+            "proxies": proxies,
+            "proxy-groups": [
+                {"name": "TEST", "type": "select", "proxies": [p["name"] for p in proxies]}
+            ],
+            "rules": ["MATCH,TEST"],
+        }
+        cfg_file = tmp / "config.yaml"
+        yaml = YAML()
+        with cfg_file.open("w") as f:
+            yaml.dump(cfg, f)
+
+        proc = subprocess.Popen(
+            [mihomo_bin, "-d", str(tmp), "-f", str(cfg_file)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            for _ in range(30):
+                try:
+                    urllib.request.urlopen("http://127.0.0.1:19095/version", timeout=1).read()
+                    break
+                except Exception:
+                    time.sleep(0.3)
+            else:
+                out = proc.stdout.read() if proc.stdout else ""
+                raise RuntimeError(f"Mihomo controller failed to start: {out}")
+
+            failures = []
+            for p in proxies:
+                name = p["name"]
+                url = (
+                    "http://127.0.0.1:19095/proxies/"
+                    + urllib.parse.quote(name, safe="")
+                    + "/delay?url="
+                    + urllib.parse.quote("https://www.gstatic.com/generate_204", safe="")
+                    + "&timeout=8000"
+                )
+                last_exc: Exception | None = None
+                for attempt in range(3):
+                    try:
+                        with urllib.request.urlopen(url, timeout=10) as resp:
+                            data = json.loads(resp.read().decode())
+                            delay = int(data.get("delay", 0))
+                            if delay <= 0:
+                                raise RuntimeError(f"invalid delay {data}")
+                            print(f"PROBE OK  {name:<16} {delay} ms")
+                            last_exc = None
+                            break
+                    except Exception as exc:
+                        last_exc = exc
+                        if attempt < 2:
+                            time.sleep(1)
+                if last_exc is not None:
+                    failures.append(f"{name}: {last_exc}")
+
+            if failures:
+                raise RuntimeError("Live proxy verification failed:\n  " + "\n  ".join(failures))
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
+def inline_seq(items: list[Any]) -> CommentedSeq:
+    seq = CommentedSeq(items)
+    seq.fa.set_flow_style()
+    return seq
+
+
+def update_clash_yaml(
+    cfg_path: Path, mihomo_bin: str, hosts_map: dict[str, str], proxies: list[dict[str, Any]], direct_domains: list[str]
+) -> str:
+    yaml = YAML()
+    yaml.preserve_quotes = True
+    yaml.width = 4096
+    data = yaml.load(cfg_path.read_text())
+
+    hosts = data.setdefault("hosts", {})
+    for fqdn, ip in hosts_map.items():
+        hosts[fqdn] = ip
+
+    existing_proxies = data.setdefault("proxies", [])
+    by_name = {item["name"]: idx for idx, item in enumerate(existing_proxies) if isinstance(item, dict) and "name" in item}
+    new_names = [p["name"] for p in proxies]
+    for p in proxies:
+        if p["name"] in by_name:
+            existing_proxies[by_name[p["name"]]] = p
+        else:
+            existing_proxies.append(p)
+
+    groups = data.setdefault("proxy-groups", [])
+    eu_fallback_group = {
+        "name": "EU-Fallback",
+        "type": "fallback",
+        "proxies": inline_seq(new_names + ["DIRECT"]),
+        "url": "https://www.gstatic.com/generate_204",
+        "interval": 180,
+    }
+    group_idx = {g["name"]: i for i, g in enumerate(groups) if isinstance(g, dict) and "name" in g}
+    if "EU-Fallback" in group_idx:
+        groups[group_idx["EU-Fallback"]] = eu_fallback_group
+    else:
+        insert_pos = group_idx.get("FastBack", 1) + 1
+        groups.insert(insert_pos, eu_fallback_group)
+
+    target_groups = {"Verge", "故障转移", "FastBack", "自动选择", "AI服务", "流媒体", "社交媒体", "谷歌服务", "苹果服务", "电报消息", "游戏平台", "广告拦截"}
+    for g in groups:
+        gname = g.get("name")
+        if gname not in target_groups:
+            continue
+        plist = list(g.get("proxies", []))
+        if "EU-Fallback" not in plist and gname in {"Verge", "AI服务", "流媒体", "社交媒体", "谷歌服务", "苹果服务", "电报消息", "游戏平台"}:
+            idx = 1 if len(plist) > 0 else 0
+            plist.insert(idx, "EU-Fallback")
+        for pname in new_names:
+            if pname not in plist:
+                if "DIRECT" in plist:
+                    plist.insert(plist.index("DIRECT"), pname)
+                else:
+                    plist.append(pname)
+        g["proxies"] = inline_seq(plist)
+
+    rules = list(data.get("rules", []))
+    for fqdn in reversed(direct_domains):
+        rule = f"DOMAIN,{fqdn},DIRECT"
+        if rule not in rules:
+            rules.insert(0, rule)
+    data["rules"] = rules
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    bak = cfg_path.with_name(f"{cfg_path.name}.bak.{stamp}")
+    shutil.copy2(cfg_path, bak)
+
+    tmp_out = cfg_path.with_suffix(".yaml.tmp")
+    with tmp_out.open("w") as f:
+        yaml.dump(data, f)
+
+    subprocess.run(
+        [mihomo_bin, "-t", "-d", str(cfg_path.parent), "-f", str(tmp_out)],
+        check=True,
+    )
+    os.replace(tmp_out, cfg_path)
+    return f"UPDATED {cfg_path} (backup: {bak.name})"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--probe-only", action="store_true")
+    args = parser.parse_args()
+
+    payload = json.load(sys.stdin)
+    mihomo_bin = find_mihomo()
+    hosts_map, proxies, direct_domains = build_proxy_entries(payload)
+    probe_proxies_live(mihomo_bin, hosts_map, proxies)
+    if args.probe_only:
+        print("PROBE ONLY SUCCEEDED")
+        return 0
+    msg = update_clash_yaml(Path(args.config), mihomo_bin, hosts_map, proxies, direct_domains)
+    print(msg)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

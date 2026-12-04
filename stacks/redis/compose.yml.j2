@@ -1,0 +1,43 @@
+name: llm-hub-red-redis
+services:
+  redis:
+    image: {{ images.redis }}
+    container_name: llm-hub-red-redis
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    mem_limit: {{ services.redis.mem_limit }}
+    cpus: "{{ services.redis.cpus }}"
+    pids_limit: {{ services.redis.pids_limit }}
+    ports:
+      - "{{ nodes[services.redis.node].wg_ip }}:{{ services.redis.port }}:6379/tcp"
+    environment:
+      TZ: {{ cluster.timezone }}
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD}
+      - --maxmemory
+      - 192mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --appendonly
+      - "yes"
+      - --save
+      - "900 1"
+      - --save
+      - "300 10"
+    volumes:
+      - /opt/llm-hub-red/data/redis/data:/data
+    networks:
+      - redis_private
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -qx PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+networks:
+  redis_private:
+    name: llm-hub-red-redis-private

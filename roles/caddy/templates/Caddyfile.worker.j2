@@ -1,0 +1,84 @@
+{
+	email {{ cluster.acme_email }}
+	http_port 80
+	https_port {{ 443 if (services.mail.enabled and services.mail.node == inventory_hostname) else 8444 }}
+	auto_https disable_redirects
+	log {
+		level WARN
+		format json
+	}
+	servers {
+		protocols h1 h2
+		trusted_proxies static {{ nodes[cluster.leader_node].wg_ip }}/32
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP X-Forwarded-For
+	}
+}
+
+(common_proxy) {
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+}
+
+(forward_verified_client_ip) {
+	header_up CF-Connecting-IP {client_ip}
+	header_up X-Forwarded-For {client_ip}
+	header_up X-Real-IP {client_ip}
+}
+
+http://:8081 {
+	respond "Welcome" 200
+}
+
+{% if nodes[inventory_hostname].proxies.hy2 | default(false) %}
+{{ nodes[inventory_hostname].proxy_name }}.{{ cluster.domain }} {
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+	respond "OK" 200
+}
+{% endif %}
+
+{% for sname, svc in services.items() %}
+{% if svc.enabled and svc.node == inventory_hostname and svc.subdomain %}
+{% if sname == 'mail' %}
+{{ svc.subdomain }}.{{ cluster.domain }} {
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+	import common_proxy
+	reverse_proxy {{ sname }}:{{ svc.port }} {
+		flush_interval -1
+		header_up Host {host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto https
+		import forward_verified_client_ip
+	}
+}
+{% else %}
+http://{{ svc.subdomain }}.{{ cluster.domain }}:8080 {
+	import common_proxy
+{% if sname == 'aichorouter' %}
+	@api_noslash path /api/log /api/channel
+	rewrite @api_noslash {http.request.uri.path}/
+{% endif %}
+	reverse_proxy {{ sname }}:{{ svc.port }} {
+		flush_interval -1
+		header_up Host {{ svc.subdomain }}.{{ cluster.domain }}
+		header_up X-Forwarded-Host {{ svc.subdomain }}.{{ cluster.domain }}
+		header_up X-Forwarded-Proto https
+		import forward_verified_client_ip
+	}
+}
+{% endif %}
+
+{% endif %}
+{% endfor %}

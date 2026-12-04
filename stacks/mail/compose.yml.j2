@@ -1,0 +1,47 @@
+name: llm-hub-red-mail
+services:
+  mail:
+    image: {{ images.mail }}
+    container_name: llm-hub-red-mail
+    user: "0:0"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    mem_limit: {{ services.mail.mem_limit }}
+    cpus: "{{ services.mail.cpus }}"
+    pids_limit: {{ services.mail.pids_limit }}
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    ports:
+      - "25:25/tcp"
+      - "465:465/tcp"
+      - "587:587/tcp"
+      - "993:993/tcp"
+      - "4190:4190/tcp"
+    environment:
+      TZ: {{ cluster.timezone }}
+      MAILER_ADMIN_PASSWORD: ${MAILER_ADMIN_PASSWORD}
+      MAILER_SITE: https://{{ services.mail.subdomain }}.{{ cluster.domain }}
+      MAILER_DOMAIN: {{ cluster.domain }}
+      MAILER_HOSTNAME: {{ services.mail.subdomain }}.{{ cluster.domain }}
+    volumes:
+      - /opt/llm-hub-red/data/mail/data:/var/lib/stalwart/data
+      - /opt/llm-hub-red/data/mail/config:/etc/stalwart
+      - /opt/llm-hub-red/stacks/caddy/data/caddy/certificates:/etc/caddy-certificates:ro
+      - ./config.json:/etc/stalwart-template/config.json:ro
+      - ./entrypoint.sh:/entrypoint.sh:ro
+    networks:
+      mail_private:
+      platform_edge:
+        aliases:
+          - mail
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/healthz/live || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+networks:
+  mail_private:
+    name: llm-hub-red-mail-private
+  platform_edge:
+    name: platform_edge
+    external: true

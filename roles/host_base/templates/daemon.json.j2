@@ -1,0 +1,8 @@
+{
+  "log-driver": "local",
+  "log-opts": {
+    "max-size": "{{ '5m' if nodes[inventory_hostname].low_resource_profile | default(false) else '10m' }}",
+    "max-file": "{{ '2' if nodes[inventory_hostname].low_resource_profile | default(false) else '3' }}"
+  },
+  "live-restore": true
+}

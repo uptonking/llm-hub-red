@@ -1,0 +1,96 @@
+---
+- name: Set service metadata for {{ stack_deploy_name }}
+  ansible.builtin.set_fact:
+    stack_deploy_svc: "{{ services[stack_deploy_name] }}"
+    stack_deploy_src: "{{ playbook_dir }}/../stacks/{{ stack_deploy_name }}"
+    stack_deploy_dest: "/opt/llm-hub-red/stacks/{{ stack_deploy_name }}"
+    stack_deploy_data: "/opt/llm-hub-red/data/{{ stack_deploy_name }}"
+
+- name: Ensure stack is deployed on target node for {{ stack_deploy_name }}
+  when: stack_deploy_svc.enabled and stack_deploy_svc.node == inventory_hostname
+  block:
+    - name: Create stack and data directories for {{ stack_deploy_name }}
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0700"
+      loop:
+        - "{{ stack_deploy_dest }}"
+        - "{{ stack_deploy_data }}"
+
+    - name: Find files in stacks/{{ stack_deploy_name }}
+      ansible.builtin.find:
+        paths: "{{ stack_deploy_src }}"
+        file_type: file
+        hidden: true
+      delegate_to: localhost
+      become: false
+      register: stack_deploy_files
+
+    - name: Render templated files for {{ stack_deploy_name }}
+      ansible.builtin.template:
+        src: "{{ item.path }}"
+        dest: "{{ stack_deploy_dest }}/{{ item.path | basename | regex_replace('\\.j2$', '') }}"
+        mode: "{{ '0600' if '.env' in (item.path | basename) else ('0755' if '.sh' in (item.path | basename) else '0644') }}"
+      loop: "{{ stack_deploy_files.files }}"
+      when: item.path.endswith('.j2')
+      no_log: "{{ '.env' in (item.path | basename) }}"
+
+    - name: Copy static files for {{ stack_deploy_name }}
+      ansible.builtin.copy:
+        src: "{{ item.path }}"
+        dest: "{{ stack_deploy_dest }}/{{ item.path | basename }}"
+        mode: "{{ '0755' if item.path.endswith('.sh') else '0644' }}"
+      loop: "{{ stack_deploy_files.files }}"
+      when: not item.path.endswith('.j2')
+
+    - name: Write state_paths.txt for {{ stack_deploy_name }}
+      ansible.builtin.copy:
+        dest: "{{ stack_deploy_dest }}/state_paths.txt"
+        mode: "0644"
+        content: "{{ (stack_deploy_svc.state_paths | default([])) | join('\n') }}\n"
+
+    - name: Check initialization marker for {{ stack_deploy_name }}
+      ansible.builtin.stat:
+        path: "/opt/llm-hub-red/state/{{ stack_deploy_name }}.initialized"
+      register: stack_deploy_init_marker
+
+    - name: Verify durable state paths before starting {{ stack_deploy_name }}
+      ansible.builtin.stat:
+        path: "{{ stack_deploy_data }}/{{ item }}"
+      loop: "{{ stack_deploy_svc.state_paths | default([]) }}"
+      when: stack_deploy_init_marker.stat.exists and (stack_deploy_svc.state_paths | default([]) | length > 0)
+      register: stack_deploy_state_checks
+      failed_when: not stack_deploy_state_checks.stat.exists
+
+    - name: Start or update Compose project for {{ stack_deploy_name }}
+      community.docker.docker_compose_v2:
+        project_src: "{{ stack_deploy_dest }}"
+        state: present
+        pull: policy
+        wait: true
+        wait_timeout: 120
+        remove_orphans: true
+
+    - name: Mark stack as initialized for {{ stack_deploy_name }}
+      ansible.builtin.file:
+        path: "/opt/llm-hub-red/state/{{ stack_deploy_name }}.initialized"
+        state: touch
+        mode: "0600"
+        modification_time: preserve
+        access_time: preserve
+
+- name: Stop stale stack on node when disabled or moved for {{ stack_deploy_name }}
+  when: not stack_deploy_svc.enabled or stack_deploy_svc.node != inventory_hostname
+  block:
+    - name: Check existing compose.yml for {{ stack_deploy_name }}
+      ansible.builtin.stat:
+        path: "{{ stack_deploy_dest }}/compose.yml"
+      register: stack_deploy_old_compose
+
+    - name: Stop stale Compose project (preserving data) for {{ stack_deploy_name }}
+      community.docker.docker_compose_v2:
+        project_src: "{{ stack_deploy_dest }}"
+        state: absent
+        remove_orphans: true
+      when: stack_deploy_old_compose.stat.exists

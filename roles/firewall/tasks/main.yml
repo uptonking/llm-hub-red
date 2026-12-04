@@ -1,0 +1,39 @@
+---
+- name: Render host firewall policy file
+  ansible.builtin.template:
+    src: firewall-policy.env.j2
+    dest: /etc/llm-hub-red-firewall.env
+    mode: "0600"
+  notify: Apply firewall
+
+- name: Install firewall reconciliation script
+  ansible.builtin.copy:
+    src: llm-hub-red-firewall.sh
+    dest: /usr/local/sbin/llm-hub-red-firewall
+    mode: "0700"
+  notify: Apply firewall
+
+- name: Install llm-hub-red-firewall systemd unit
+  ansible.builtin.copy:
+    src: llm-hub-red-firewall.service
+    dest: /etc/systemd/system/llm-hub-red-firewall.service
+    mode: "0644"
+  notify:
+    - Reload systemd firewall
+    - Apply firewall
+
+- name: Flush firewall handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable firewall service
+  ansible.builtin.systemd:
+    name: llm-hub-red-firewall.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Enable boot recovery service
+  ansible.builtin.systemd:
+    name: llm-hub-red-recover.service
+    enabled: true
+    daemon_reload: true
