@@ -132,6 +132,9 @@ assert hy2_out["obfs"]["type"] == "salamander"
 assert hy2_out["quic"]["disablePathMTUDiscovery"] is True
 assert hy2_out["congestion"]["bbrProfile"] == "conservative"
 assert hy2_out["outbounds"][0]["direct"]["fastOpen"] is False
+assert hy2_out["outbounds"][0]["direct"]["mode"] == 4
+assert "reject(::/0)" not in hy2_out["acl"]["inline"]
+assert "reject(::1/128)" in hy2_out["acl"]["inline"]
 
 import json
 vless_raw = env.from_string(Path("roles/proxy/templates/vless-config.json.j2").read_text()).render(
@@ -141,6 +144,8 @@ vless_raw = env.from_string(Path("roles/proxy/templates/vless-config.json.j2").r
 vless_out = json.loads(vless_raw)
 assert "https+local://" not in vless_raw
 assert vless_out["dns"]["queryStrategy"] == "UseIPv4"
+assert vless_out["outbounds"][0]["settings"]["domainStrategy"] == "ForceIPv4"
+assert "::/0" in vless_out["routing"]["rules"][0]["ip"]
 
 # Validate ci-select-tags mapping
 spec = spec_from_file_location("ci_select_tags", "scripts/ci-select-tags.py")

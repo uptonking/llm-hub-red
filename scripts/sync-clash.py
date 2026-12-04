@@ -69,6 +69,7 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
                     "public-key": sec["reality_public_key"],
                     "short-id": sec["reality_short_id"],
                 },
+                "ip-version": "ipv4",
                 "tfo": False,
             }
             proxies.append(p)
@@ -90,6 +91,7 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
                 "skip-cert-verify": False,
                 "udp-mtu": 1200,
                 "udp": True,
+                "ip-version": "ipv4",
                 "sni": fqdn,
             }
             proxies.append(p)
@@ -125,12 +127,14 @@ def probe_proxies_live(mihomo_bin: str, hosts_map: dict[str, str], proxies: list
         tmp = Path(tmpdir)
         cfg = {
             "mixed-port": 17895,
+            "ipv6": False,
             "mode": "rule",
             "log-level": "warning",
             "external-controller": "127.0.0.1:19095",
             "hosts": hosts_map,
             "dns": {
                 "enable": True,
+                "ipv6": False,
                 "use-hosts": True,
                 "nameserver": ["119.29.29.29", "223.5.5.5"],
             },
@@ -213,6 +217,8 @@ def update_clash_yaml(
     yaml.preserve_quotes = True
     yaml.width = 4096
     data = yaml.load(cfg_path.read_text())
+    data["ipv6"] = False
+    data.setdefault("dns", {})["ipv6"] = False
 
     hosts = data.setdefault("hosts", {})
     for fqdn, ip in hosts_map.items():

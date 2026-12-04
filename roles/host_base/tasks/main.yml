@@ -65,6 +65,14 @@
       LLMNR=no
   notify: Restart systemd-resolved
 
+- name: Prefer IPv4 over IPv6 in host glibc name resolution
+  ansible.builtin.copy:
+    dest: /etc/gai.conf
+    mode: "0644"
+    content: |
+      # Prefer IPv4 over IPv6 while keeping dual-stack sockets functional
+      precedence ::ffff:0:0/96  100
+
 - name: Ensure journald.conf.d directory exists
   ansible.builtin.file:
     path: /etc/systemd/journald.conf.d
