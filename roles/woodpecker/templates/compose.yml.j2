@@ -29,6 +29,7 @@ services:
       WOODPECKER_DATABASE_MAX_CONNECTIONS: "1"
       WOODPECKER_DATABASE_IDLE_CONNECTIONS: "1"
       WOODPECKER_LOG_LEVEL: warn
+      WOODPECKER_DISABLE_VERSION_CHECK: "true"
       GOMEMLIMIT: 96MiB
       GOGC: "50"
     networks:
@@ -57,15 +58,25 @@ services:
         condition: service_healthy
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - /opt/llm-hub-red/data/woodpecker-agent:/etc/woodpecker
     environment:
       WOODPECKER_SERVER: woodpecker-server:9000
       WOODPECKER_AGENT_SECRET: ${WOODPECKER_AGENT_SECRET}
       WOODPECKER_GRPC_SECRET: ${WOODPECKER_GRPC_SECRET}
       WOODPECKER_MAX_WORKFLOWS: "1"
       WOODPECKER_HOSTNAME: {{ inventory_hostname }}
+      WOODPECKER_AGENT_LABELS: "hostname={{ inventory_hostname }}"
+      WOODPECKER_HEALTHCHECK: "true"
+      WOODPECKER_CONNECT_RETRY_COUNT: "15"
+      WOODPECKER_CONNECT_RETRY_DELAY: "2s"
+      WOODPECKER_RETRY_TIMEOUT: "0"
+      WOODPECKER_KEEPALIVE_TIME: "30s"
       WOODPECKER_BACKEND: docker
       WOODPECKER_BACKEND_DOCKER_NETWORK: platform_edge
       WOODPECKER_BACKEND_DOCKER_VOLUMES: /opt/llm-hub-red/stacks/woodpecker/ci-secrets:/run/ci-secrets:ro
+      WOODPECKER_BACKEND_DOCKER_ENABLE_IPV6: "false"
+      WOODPECKER_BACKEND_DOCKER_LIMIT_MEM: "335544320"
+      WOODPECKER_BACKEND_DOCKER_LIMIT_MEM_SWAP: "671088640"
       GOMEMLIMIT: 60MiB
       GOGC: "50"
     networks:

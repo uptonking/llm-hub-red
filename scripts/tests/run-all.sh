@@ -156,6 +156,11 @@ assert mod.select_tags(["roles/proxy/tasks/main.yml"]) == "proxy"
 assert mod.select_tags(["roles/host_base/tasks/main.yml"]) == "host_base"
 assert mod.select_tags(["inventory/group_vars/all/cluster.yml"]) == "all"
 assert mod.select_tags(["inventory/group_vars/all/cluster.yml", "roles/host_base/tasks/main.yml"]) == "all,host_base"
+assert mod.select_tags(["roles/wireguard/templates/wg0.conf.j2"]) == "all,wireguard"
+assert mod.select_tags(["roles/wireguard/tasks/main.yml", "roles/host_base/tasks/main.yml"]) == "all,host_base,wireguard"
+assert mod.select_tags(["roles/woodpecker/tasks/main.yml"]) == "caddy_routes,woodpecker"
+assert mod.select_tags([".woodpecker/deploy.yml"]) == "none"
+assert mod.select_tags(["scripts/sync-clash.py"]) == "none"
 assert mod.select_tags(["README.md"]) == "none"
 
 print("OK: inventory, schema, Caddy, compose caps/healthchecks, and CI tag tests passed.")

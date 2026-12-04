@@ -7,6 +7,12 @@ when:
 labels:
   hostname: euleader
 
+clone:
+  - name: clone
+    image: docker.io/woodpeckerci/plugin-git:2.9.2
+    settings:
+      depth: 50
+
 steps:
   - name: deploy
     image: ghcr.io/uptonking/llm-hub-red-runner:latest@sha256:299e4d6b6051440aca427db6b0844dc50ad915a839ac26b0781f08673a5729d5
@@ -15,12 +21,21 @@ steps:
       SOPS_AGE_KEY_FILE: /run/ci-secrets/age.key
       ANSIBLE_PRIVATE_KEY_FILE: /run/ci-secrets/deploy_id_ed25519
       ANSIBLE_HOST_KEY_CHECKING: "False"
+      ANSIBLE_FORKS: "2"
+      ANSIBLE_FORCE_COLOR: "1"
     commands:
       - chmod +x scripts/tests/*.sh
       - ./scripts/tests/check-code-size.sh
-      - TAGS="$(python3 scripts/ci-select-tags.py "${CI_PREV_COMMIT_SHA:-HEAD~1}")"
-      - echo "Selected Ansible tags=$TAGS"
+      - ansible-playbook --syntax-check playbooks/site.yml
       - |
+        if [ -n "${ANSIBLE_TAGS:-}" ]; then
+          TAGS="$ANSIBLE_TAGS"
+        elif [ "${CI_PIPELINE_EVENT:-}" = "manual" ]; then
+          TAGS="all"
+        else
+          TAGS="$(python3 scripts/ci-select-tags.py "${CI_PREV_COMMIT_SHA:-HEAD~1}")"
+        fi
+        echo "Selected Ansible tags=$TAGS"
         if [ "$TAGS" = "none" ]; then
           echo "No deployable changes detected; skipping deployment."
           exit 0

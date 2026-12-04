@@ -20,20 +20,29 @@
       loop:
         - /opt/llm-hub-red/stacks/woodpecker
         - /opt/llm-hub-red/stacks/woodpecker/ci-secrets
-        - /opt/llm-hub-red/data/woodpecker
+        - /opt/llm-hub-red/data/woodpecker-agent
 
-    - name: Stage CI age key and deploy SSH key for Woodpecker runner
+    - name: Ensure woodpecker data directory is owned by woodpecker user (1000:1000)
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/data/woodpecker
+        state: directory
+        owner: "1000"
+        group: "1000"
+        mode: "0750"
+        recurse: true
+
+    - name: Stage CI age key for Woodpecker runner
       ansible.builtin.copy:
-        dest: "/opt/llm-hub-red/stacks/woodpecker/ci-secrets/{{ item.name }}"
-        content: "{{ item.content }}"
+        src: "{{ lookup('env', 'SOPS_AGE_KEY_FILE') | default(lookup('env', 'HOME') + '/.config/sops/age/keys.txt', true) }}"
+        dest: /opt/llm-hub-red/stacks/woodpecker/ci-secrets/age.key
         mode: "0600"
-      loop:
-        - name: age.key
-          content: >-
-            {{ (lookup('file', lookup('env', 'SOPS_AGE_KEY_FILE')
-            | default(lookup('env', 'HOME') + '/.config/sops/age/keys.txt', true)) | trim) ~ '\n' }}
-        - name: deploy_id_ed25519
-          content: "{{ (deploy_ssh.private_key | trim) ~ '\n' }}"
+      no_log: true
+
+    - name: Stage CI deploy SSH key for Woodpecker runner
+      ansible.builtin.copy:
+        dest: /opt/llm-hub-red/stacks/woodpecker/ci-secrets/deploy_id_ed25519
+        content: "{{ (deploy_ssh.private_key | trim) ~ '\n' }}"
+        mode: "0600"
       no_log: true
 
     - name: Render woodpecker .env
