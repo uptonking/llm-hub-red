@@ -41,6 +41,11 @@ services:
       GITEA__mailer__ENABLED: "false"
       GITEA__service__ENABLE_CAPTCHA: "false"
       GITEA__repository__DEFAULT_BRANCH: main
+      GTEA_OIDC_SECRET: ${GTEA_OIDC_SECRET}
+      GTEA_OIDC_DISCOVERY_URL: "{{ ('https://' ~ services.auther.subdomain ~ '.' ~ cluster.domain ~ '/.well-known/openid-configuration') if services.auther.enabled else '' }}"
+      GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION: "true"
+      GITEA__oauth2_client__ACCOUNT_LINKING: "auto"
+      GITEA__oauth2_client__USERNAME: "preferred_username"
     volumes:
       - /opt/llm-hub-red/data/gtea/data:/data
       - ./entrypoint.sh:/entrypoint.sh:ro

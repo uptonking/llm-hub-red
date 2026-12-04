@@ -34,15 +34,24 @@ if command -v uv >/dev/null 2>&1 && [[ -d "$ROOT/.venv" ]]; then
 	PY_CMD=(uv run python3)
 fi
 "${PY_CMD[@]}" - <<'PY'
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import jinja2, yaml
 
 cfg = yaml.safe_load(Path("inventory/group_vars/all/cluster.yml").read_text())
+hosts_inv = yaml.safe_load(Path("inventory/hosts.yml").read_text())
 cf = yaml.safe_load(Path("inventory/group_vars/all/cloudflare.yml").read_text())
 imgs = yaml.safe_load(Path("inventory/group_vars/all/images.yml").read_text())["images"]
 
 nodes = cfg["nodes"]
 assert cfg["cluster"]["leader_node"] in nodes
+inv_children = hosts_inv["all"]["children"]["cluster_nodes"]["children"]
+inv_nodes = set(inv_children["leader"]["hosts"]) | set(inv_children["workers"]["hosts"])
+assert inv_nodes == set(nodes), f"inventory/hosts.yml mismatch: {inv_nodes ^ set(nodes)}"
+for field in ("public_ip", "wg_ip", "proxy_name"):
+    vals = [n[field] for n in nodes.values()]
+    assert len(vals) == len(set(vals)), f"duplicate {field} in nodes"
+
 seen_subs = set()
 for sname, svc in cfg["services"].items():
     assert svc["node"] in nodes, f"{sname} references unknown node"
@@ -54,7 +63,7 @@ for sname, svc in cfg["services"].items():
 for k, v in imgs.items():
     assert "@sha256:" in v, f"image {k} must be digest-pinned: {v}"
 
-# Domain-swap Jinja render test
+# Domain-swap and protocol-guard Jinja render test
 alt_cfg = yaml.safe_load(Path("inventory/group_vars/all/cluster.yml").read_text())
 alt_cfg["cluster"]["domain"] = "swap-test.example.org"
 alt_cfg["cluster"]["acme_email"] = "admin@swap-test.example.org"
@@ -70,8 +79,9 @@ for tmpl_path in ("roles/caddy/templates/Caddyfile.leader.j2", "roles/caddy/temp
     )
     assert "aichorage.dpdns.org" not in rendered, f"Hardcoded domain leaked in {tmpl_path}"
     assert "swap-test.example.org" in rendered, f"Swapped domain missing in {tmpl_path}"
+    assert "protocols h1 h2" in rendered, f"Caddy HTTP/3 guard missing in {tmpl_path}"
 
-# Validate rendered YAML syntax across all compose templates
+# Validate rendered YAML, resource caps, restart policy, and healthchecks under low & standard profiles
 dummy_sec = {
     "wg_keys": {n: {"private_key": "k", "public_key": "p"} for n in nodes},
     "deploy_ssh": {"private_key": "k", "public_key": "p"},
@@ -88,19 +98,39 @@ dummy_sec = {
     "aichor": {"password": "p"},
 }
 for yml_tmpl in list(Path("stacks").glob("*/compose.yml.j2")) + list(Path("roles").glob("*/templates/*compose.yml.j2")):
-    out = env.from_string(yml_tmpl.read_text()).render(
-        inventory_hostname="euleader",
-        cluster=alt_cfg["cluster"],
-        nodes=alt_cfg["nodes"],
-        services=alt_cfg["services"],
-        images=imgs,
-        proxy_node=alt_cfg["nodes"]["euleader"],
-        proxy_fqdn="euverge0.swap-test.example.org",
-        **dummy_sec,
-    )
-    parsed = yaml.safe_load(out)
-    assert "services" in parsed, f"Invalid compose output in {yml_tmpl}"
-print("OK: schema, digest-pinning, domain-swap, and compose YAML render tests passed.")
+    for host in ("euleader", "euworker_3"):
+        out = env.from_string(yml_tmpl.read_text()).render(
+            inventory_hostname=host,
+            cluster=alt_cfg["cluster"],
+            nodes=alt_cfg["nodes"],
+            services=alt_cfg["services"],
+            images=imgs,
+            proxy_node=alt_cfg["nodes"][host],
+            proxy_fqdn=f"{alt_cfg['nodes'][host]['proxy_name']}.swap-test.example.org",
+            **dummy_sec,
+        )
+        parsed = yaml.safe_load(out)
+        assert "services" in parsed and parsed["services"], f"Invalid compose output in {yml_tmpl} ({host})"
+        for svc_name, svc_def in parsed["services"].items():
+            for req in ("mem_limit", "cpus", "pids_limit"):
+                assert req in svc_def, f"{yml_tmpl}:{svc_name} ({host}) missing {req}"
+            assert svc_def.get("restart") == "unless-stopped", f"{yml_tmpl}:{svc_name} missing restart policy"
+            env_map = svc_def.get("environment") or {}
+            has_hc = "healthcheck" in svc_def or str(env_map.get("X_AUTHELIA_HEALTHCHECK", "")).lower() == "true"
+            assert has_hc, f"{yml_tmpl}:{svc_name} ({host}) missing healthcheck"
+
+# Validate ci-select-tags mapping
+spec = spec_from_file_location("ci_select_tags", "scripts/ci-select-tags.py")
+mod = module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.select_tags(["stacks/aichorouter/compose.yml.j2"]) == "aichorouter,caddy_routes"
+assert mod.select_tags(["roles/proxy/tasks/main.yml"]) == "proxy"
+assert mod.select_tags(["roles/host_base/tasks/main.yml"]) == "host_base"
+assert mod.select_tags(["inventory/group_vars/all/cluster.yml"]) == "all"
+assert mod.select_tags(["inventory/group_vars/all/cluster.yml", "roles/host_base/tasks/main.yml"]) == "all,host_base"
+assert mod.select_tags(["README.md"]) == "none"
+
+print("OK: inventory, schema, Caddy, compose caps/healthchecks, and CI tag tests passed.")
 PY
 
 # 4. Local-only SOPS decrypt test (CI has no private age key)

@@ -34,3 +34,11 @@
 
 - name: Flush caddy reload handler
   ansible.builtin.meta: flush_handlers
+
+- name: Mark caddy stack enabled for boot recovery
+  ansible.builtin.file:
+    path: /opt/llm-hub-red/state/caddy.enabled
+    state: touch
+    mode: "0600"
+    modification_time: preserve
+    access_time: preserve

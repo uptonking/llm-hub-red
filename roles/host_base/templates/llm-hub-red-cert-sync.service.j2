@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync renewed Caddy TLS certs to Hysteria2 and Stalwart Mail
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Nice=15
+ExecStart=/usr/local/sbin/llm-hub-red-cert-sync

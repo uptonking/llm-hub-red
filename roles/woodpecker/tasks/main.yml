@@ -30,10 +30,10 @@
       loop:
         - name: age.key
           content: >-
-            {{ lookup('file', lookup('env', 'SOPS_AGE_KEY_FILE')
-            | default(lookup('env', 'HOME') + '/.config/sops/age/keys.txt', true)) }}
+            {{ (lookup('file', lookup('env', 'SOPS_AGE_KEY_FILE')
+            | default(lookup('env', 'HOME') + '/.config/sops/age/keys.txt', true)) | trim) ~ '\n' }}
         - name: deploy_id_ed25519
-          content: "{{ deploy_ssh.private_key }}"
+          content: "{{ (deploy_ssh.private_key | trim) ~ '\n' }}"
       no_log: true
 
     - name: Render woodpecker .env
@@ -82,3 +82,43 @@
         wait: true
         wait_timeout: 90
         remove_orphans: true
+
+    - name: Mark woodpecker initialized and enabled when OAuth ready
+      when: woodpecker_oauth_ready
+      ansible.builtin.file:
+        path: "/opt/llm-hub-red/state/woodpecker.{{ item }}"
+        state: touch
+        mode: "0600"
+        modification_time: preserve
+        access_time: preserve
+      loop:
+        - initialized
+        - enabled
+
+- name: Clear woodpecker enabled marker when pending OAuth, disabled, or non-leader
+  when: inventory_hostname != cluster.leader_node or not services.woodpecker.enabled or not woodpecker_oauth_ready
+  block:
+    - name: Ensure woodpecker.enabled marker is absent
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/state/woodpecker.enabled
+        state: absent
+
+    - name: Stop stale woodpecker Compose project when disabled or non-leader
+      when: inventory_hostname != cluster.leader_node or not services.woodpecker.enabled
+      block:
+        - name: Check existing woodpecker compose.yml
+          ansible.builtin.stat:
+            path: /opt/llm-hub-red/stacks/woodpecker/compose.yml
+          register: woodpecker_old_compose
+
+        - name: Stop stale woodpecker Compose project (preserving data)
+          community.docker.docker_compose_v2:
+            project_src: /opt/llm-hub-red/stacks/woodpecker
+            state: absent
+            remove_orphans: true
+          when: woodpecker_old_compose.stat.exists
+
+        - name: Remove disabled woodpecker compose.yml
+          ansible.builtin.file:
+            path: /opt/llm-hub-red/stacks/woodpecker/compose.yml
+            state: absent

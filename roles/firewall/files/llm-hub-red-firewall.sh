@@ -19,11 +19,12 @@ if command -v ethtool >/dev/null 2>&1; then
 fi
 
 UFW_STAMP="/opt/llm-hub-red/state/firewall-policy.sha256"
-POLICY_HASH="$(sha256sum "$POLICY_FILE" | awk '{print $1}')"
+POLICY_HASH="$(sha256sum "$POLICY_FILE" "$0" | sha256sum | awk '{print $1}')"
 UFW_CURRENT_HASH=""
 [[ -r "$UFW_STAMP" ]] && UFW_CURRENT_HASH="$(cat "$UFW_STAMP")"
 
 if [[ "$POLICY_HASH" != "$UFW_CURRENT_HASH" ]] || ! ufw status | grep -q '^Status: active'; then
+	ufw --force reset >/dev/null
 	ufw default deny incoming >/dev/null
 	ufw default allow outgoing >/dev/null
 	ufw allow 22/tcp comment 'SSH' >/dev/null
@@ -78,37 +79,45 @@ if [[ -n "$HY2_PORT" && -n "$HY2_HOP_RANGE" ]]; then
 		-m comment --comment llm-hub-red-hy2-hop -j REDIRECT --to-ports "$HY2_PORT"
 fi
 
-# DOCKER-USER enforcement (Docker DNAT bypasses UFW INPUT)
-CHAIN="LLM_HUB_RED_EDGE"
-if iptables -n -L DOCKER-USER >/dev/null 2>&1; then
-	while iptables -C DOCKER-USER -j "$CHAIN" 2>/dev/null; do
-		iptables -D DOCKER-USER -j "$CHAIN"
+enforce_docker_user() {
+	local ipt="$1" pub_if="$2" chain="$3" leader_cidrs="$4"
+	command -v "$ipt" >/dev/null 2>&1 || return 0
+	"$ipt" -n -L DOCKER-USER >/dev/null 2>&1 || return 0
+
+	while "$ipt" -C DOCKER-USER -j "$chain" 2>/dev/null; do
+		"$ipt" -D DOCKER-USER -j "$chain"
 	done
-	iptables -N "$CHAIN" 2>/dev/null || true
-	iptables -F "$CHAIN"
-	iptables -A "$CHAIN" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-	iptables -A "$CHAIN" -i wg0 -j RETURN
-	iptables -A "$CHAIN" -i "$PUB_IF" -p tcp --dport 80 -j RETURN
+	"$ipt" -N "$chain" 2>/dev/null || true
+	"$ipt" -F "$chain"
+	"$ipt" -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+	"$ipt" -A "$chain" -i wg0 -j RETURN
+	"$ipt" -A "$chain" -i "$pub_if" -p tcp --dport 80 -j RETURN
 
 	if [[ "$IS_LEADER" == "true" ]]; then
-		IFS=',' read -r -a cidrs4 <<<"$CF_IPV4_CIDRS"
-		for c in "${cidrs4[@]}"; do
+		local -a cidrs=()
+		IFS=',' read -r -a cidrs <<<"$leader_cidrs"
+		for c in "${cidrs[@]}"; do
 			[[ -n "$c" ]] || continue
-			iptables -A "$CHAIN" -i "$PUB_IF" -s "$c" -p tcp --dport 443 -j RETURN
+			"$ipt" -A "$chain" -i "$pub_if" -s "$c" -p tcp --dport 443 -j RETURN
 		done
 	fi
 
 	if [[ -n "$DIRECT_PORTS" ]]; then
+		local -a dports=()
 		IFS=',' read -r -a dports <<<"$DIRECT_PORTS"
 		for p in "${dports[@]}"; do
 			[[ -n "$p" ]] || continue
-			port_num="${p%/*}"
-			proto="${p#*/}"
-			iptables -A "$CHAIN" -i "$PUB_IF" -p "$proto" --dport "$port_num" -j RETURN
+			"$ipt" -A "$chain" -i "$pub_if" -p "${p#*/}" --dport "${p%/*}" -j RETURN
 		done
 	fi
 
-	iptables -A "$CHAIN" -i "$PUB_IF" -p tcp -j DROP
-	iptables -A "$CHAIN" -i "$PUB_IF" -p udp -j DROP
-	iptables -I DOCKER-USER 1 -j "$CHAIN"
-fi
+	"$ipt" -A "$chain" -i "$pub_if" -p tcp -j DROP
+	"$ipt" -A "$chain" -i "$pub_if" -p udp -j DROP
+	"$ipt" -I DOCKER-USER 1 -j "$chain"
+}
+
+# DOCKER-USER enforcement (Docker DNAT bypasses UFW INPUT)
+enforce_docker_user iptables "$PUB_IF" "LLM_HUB_RED_EDGE" "$CF_IPV4_CIDRS"
+PUB_IF6="$(ip -o -6 route show to default 2>/dev/null | awk '{print $5; exit}')"
+[[ -n "$PUB_IF6" ]] || PUB_IF6="$PUB_IF"
+enforce_docker_user ip6tables "$PUB_IF6" "LLM_HUB_RED_EDGE6" "$CF_IPV6_CIDRS"

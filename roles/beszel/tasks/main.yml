@@ -40,13 +40,16 @@
         wait_timeout: 90
         remove_orphans: true
 
-    - name: Mark beszel-hub initialized
+    - name: Mark beszel-hub initialized and enabled
       ansible.builtin.file:
-        path: /opt/llm-hub-red/state/beszel-hub.initialized
+        path: "/opt/llm-hub-red/state/beszel-hub.{{ item }}"
         state: touch
         mode: "0600"
         modification_time: preserve
         access_time: preserve
+      loop:
+        - initialized
+        - enabled
 
 - name: Ensure Beszel Hub universal token and retrieve hub SSH public key
   when: services.status.enabled
@@ -108,3 +111,57 @@
         wait: true
         wait_timeout: 60
         remove_orphans: true
+
+    - name: Mark beszel-agent enabled for boot recovery
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/state/beszel-agent.enabled
+        state: touch
+        mode: "0600"
+        modification_time: preserve
+        access_time: preserve
+
+- name: Stop stale beszel-hub when disabled or moved
+  when: inventory_hostname != cluster.leader_node or not services.status.enabled
+  block:
+    - name: Check existing beszel-hub compose.yml
+      ansible.builtin.stat:
+        path: /opt/llm-hub-red/stacks/beszel-hub/compose.yml
+      register: beszel_hub_old_compose
+
+    - name: Stop stale beszel-hub Compose project
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/beszel-hub
+        state: absent
+        remove_orphans: true
+      when: beszel_hub_old_compose.stat.exists
+
+    - name: Remove disabled beszel-hub marker and compose.yml
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /opt/llm-hub-red/state/beszel-hub.enabled
+        - /opt/llm-hub-red/stacks/beszel-hub/compose.yml
+
+- name: Stop stale beszel-agent when status is disabled
+  when: not services.status.enabled
+  block:
+    - name: Check existing beszel-agent compose.yml
+      ansible.builtin.stat:
+        path: /opt/llm-hub-red/stacks/beszel-agent/compose.yml
+      register: beszel_agent_old_compose
+
+    - name: Stop stale beszel-agent Compose project
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/beszel-agent
+        state: absent
+        remove_orphans: true
+      when: beszel_agent_old_compose.stat.exists
+
+    - name: Remove disabled beszel-agent marker and compose.yml
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /opt/llm-hub-red/state/beszel-agent.enabled
+        - /opt/llm-hub-red/stacks/beszel-agent/compose.yml

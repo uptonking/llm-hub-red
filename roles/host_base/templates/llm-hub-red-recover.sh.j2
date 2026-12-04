@@ -12,7 +12,7 @@ ordered_stacks=(caddy postgres redis beszel-agent beszel-hub woodpecker auther g
 recover_stack() {
 	local name="$1"
 	local sdir="$STACKS_DIR/$name"
-	[[ -f "$sdir/compose.yml" ]] || return 0
+	[[ -f "$STATE_DIR/$name.enabled" && -f "$sdir/compose.yml" ]] || return 0
 	if [[ -f "$STATE_DIR/$name.initialized" && -f "$sdir/state_paths.txt" ]]; then
 		while IFS= read -r rel; do
 			[[ -n "$rel" ]] || continue

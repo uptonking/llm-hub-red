@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+CERT_ROOT="/opt/llm-hub-red/stacks/caddy/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory"
+STATE_DIR="/opt/llm-hub-red/state"
+MAIL_CERTS="/opt/llm-hub-red/data/mail/config/certs"
+mkdir -p "$STATE_DIR"
+
+restart_hy2=0
+for crt in "$CERT_ROOT"/*/*.crt; do
+	dir="$(dirname "$crt")"
+	domain="$(basename "$dir")"
+	key="$dir/${domain}.key"
+	stamp="$STATE_DIR/cert-${domain}.sha256"
+	hash="$(sha256sum "$crt" | awk '{print $1}')"
+
+	if [[ ! -r "$stamp" ]]; then
+		printf '%s\n' "$hash" >"$stamp"
+		chmod 600 "$stamp"
+		continue
+	fi
+
+	prev="$(cat "$stamp")"
+	[[ "$hash" != "$prev" ]] || continue
+
+	printf '%s\n' "$hash" >"$stamp"
+	chmod 600 "$stamp"
+	restart_hy2=1
+
+	if [[ "$domain" == mail.* && -r "$key" && -n "$(docker ps -q -f name='^/llm-hub-red-mail$')" ]]; then
+		mkdir -p "$MAIL_CERTS"
+		cp -f "$crt" "$MAIL_CERTS/tls.crt"
+		cp -f "$key" "$MAIL_CERTS/tls.key"
+		chown 2000:2000 "$MAIL_CERTS/tls.crt" "$MAIL_CERTS/tls.key"
+		chmod 600 "$MAIL_CERTS/tls.crt" "$MAIL_CERTS/tls.key"
+		docker restart llm-hub-red-mail >/dev/null
+	fi
+done
+
+if ((restart_hy2 == 1)) && [[ -n "$(docker ps -q -f name='^/llm-hub-red-proxy-hy2$')" ]]; then
+	docker restart llm-hub-red-proxy-hy2 >/dev/null
+fi

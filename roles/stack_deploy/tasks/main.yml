@@ -72,13 +72,16 @@
         wait_timeout: 120
         remove_orphans: true
 
-    - name: Mark stack as initialized for {{ stack_deploy_name }}
+    - name: Mark stack as initialized and enabled for {{ stack_deploy_name }}
       ansible.builtin.file:
-        path: "/opt/llm-hub-red/state/{{ stack_deploy_name }}.initialized"
+        path: "/opt/llm-hub-red/state/{{ stack_deploy_name }}.{{ item }}"
         state: touch
         mode: "0600"
         modification_time: preserve
         access_time: preserve
+      loop:
+        - initialized
+        - enabled
 
 - name: Stop stale stack on node when disabled or moved for {{ stack_deploy_name }}
   when: not stack_deploy_svc.enabled or stack_deploy_svc.node != inventory_hostname
@@ -94,3 +97,11 @@
         state: absent
         remove_orphans: true
       when: stack_deploy_old_compose.stat.exists
+
+    - name: Remove disabled/moved stack marker and compose.yml for {{ stack_deploy_name }}
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "/opt/llm-hub-red/state/{{ stack_deploy_name }}.enabled"
+        - "{{ stack_deploy_dest }}/compose.yml"

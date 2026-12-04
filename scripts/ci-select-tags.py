@@ -25,15 +25,17 @@ def select_tags(paths: list[str]) -> str:
         "inventory/",
         "playbooks/site.yml",
         "roles/stack_deploy/",
-        "roles/host_base/",
         "roles/wireguard/",
         "roles/firewall/",
     )
+    need_all = False
     tags: set[str] = set()
     for path in paths:
-        if path.startswith(full_triggers):
-            return "all"
-        if path.startswith("roles/caddy/"):
+        if path.startswith("roles/host_base/"):
+            tags.add("host_base")
+        elif path.startswith(full_triggers):
+            need_all = True
+        elif path.startswith("roles/caddy/"):
             tags.add("caddy")
         elif path.startswith("roles/beszel/"):
             tags.update({"beszel", "caddy_routes"})
@@ -48,7 +50,9 @@ def select_tags(paths: list[str]) -> str:
         elif path.startswith(("docs/", ".github/", "scripts/tests/", "README.md", "AGENTS.md")):
             continue
         else:
-            return "all"
+            need_all = True
+    if need_all:
+        return ",".join(["all"] + sorted(tags & {"host_base"}))
     if not tags:
         return "none"
     return ",".join(sorted(tags))

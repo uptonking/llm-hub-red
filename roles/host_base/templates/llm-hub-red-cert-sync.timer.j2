@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Caddy TLS certificate propagation check for llm-hub-red
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

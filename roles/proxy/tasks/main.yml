@@ -38,8 +38,18 @@
         project_src: /opt/llm-hub-red/stacks/proxy-hy2
         state: present
         pull: policy
+        wait: true
+        wait_timeout: 30
         recreate: "{{ 'always' if proxy_hy2_cfg.changed else 'auto' }}"
         remove_orphans: true
+
+    - name: Mark proxy-hy2 enabled for boot recovery
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/state/proxy-hy2.enabled
+        state: touch
+        mode: "0600"
+        modification_time: preserve
+        access_time: preserve
 
     - name: Verify Hysteria2 UDP listener on port {{ cluster.proxy_defaults.hy2_port }}
       ansible.builtin.shell: |
@@ -79,11 +89,67 @@
         project_src: /opt/llm-hub-red/stacks/proxy-vless
         state: present
         pull: policy
+        wait: true
+        wait_timeout: 30
         recreate: "{{ 'always' if proxy_vless_cfg.changed else 'auto' }}"
         remove_orphans: true
+
+    - name: Mark proxy-vless enabled for boot recovery
+      ansible.builtin.file:
+        path: /opt/llm-hub-red/state/proxy-vless.enabled
+        state: touch
+        mode: "0600"
+        modification_time: preserve
+        access_time: preserve
 
     - name: Verify Xray VLESS TCP listener on port {{ cluster.proxy_defaults.vless_port }}
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: "{{ cluster.proxy_defaults.vless_port }}"
         timeout: 30
+
+- name: Stop proxy-hy2 when disabled
+  when: not (proxy_node.proxies.hy2 | default(false))
+  block:
+    - name: Check existing proxy-hy2 compose.yml
+      ansible.builtin.stat:
+        path: /opt/llm-hub-red/stacks/proxy-hy2/compose.yml
+      register: proxy_hy2_old_compose
+
+    - name: Stop stale proxy-hy2 Compose project
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/proxy-hy2
+        state: absent
+        remove_orphans: true
+      when: proxy_hy2_old_compose.stat.exists
+
+    - name: Remove disabled proxy-hy2 marker and compose.yml
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /opt/llm-hub-red/state/proxy-hy2.enabled
+        - /opt/llm-hub-red/stacks/proxy-hy2/compose.yml
+
+- name: Stop proxy-vless when disabled
+  when: not (proxy_node.proxies.vless | default(false))
+  block:
+    - name: Check existing proxy-vless compose.yml
+      ansible.builtin.stat:
+        path: /opt/llm-hub-red/stacks/proxy-vless/compose.yml
+      register: proxy_vless_old_compose
+
+    - name: Stop stale proxy-vless Compose project
+      community.docker.docker_compose_v2:
+        project_src: /opt/llm-hub-red/stacks/proxy-vless
+        state: absent
+        remove_orphans: true
+      when: proxy_vless_old_compose.stat.exists
+
+    - name: Remove disabled proxy-vless marker and compose.yml
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /opt/llm-hub-red/state/proxy-vless.enabled
+        - /opt/llm-hub-red/stacks/proxy-vless/compose.yml

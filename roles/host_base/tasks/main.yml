@@ -11,9 +11,18 @@
       - sqlite3
       - fail2ban
       - ca-certificates
+      - openssl
+      - ethtool
+      - iproute2
     state: present
     update_cache: true
     cache_valid_time: 3600
+
+- name: Ensure fail2ban service is enabled and running
+  ansible.builtin.systemd:
+    name: fail2ban
+    enabled: true
+    state: started
 
 - name: Ensure tcp_bbr kernel module is loaded and persisted
   community.general.modprobe:
@@ -105,13 +114,16 @@
     key_options: 'from="{{ nodes[cluster.leader_node].wg_ip }},172.16.0.0/12",restrict,pty'
     state: present
 
-- name: Install local boot recovery script
+- name: Install local boot recovery and cert sync scripts
   ansible.builtin.template:
-    src: llm-hub-red-recover.sh.j2
-    dest: /usr/local/sbin/llm-hub-red-recover
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
     mode: "0700"
+  loop:
+    - { src: "llm-hub-red-recover.sh.j2", dest: "/usr/local/sbin/llm-hub-red-recover" }
+    - { src: "llm-hub-red-cert-sync.sh.j2", dest: "/usr/local/sbin/llm-hub-red-cert-sync" }
 
-- name: Install systemd recovery and prune units
+- name: Install systemd recovery, prune, and cert-sync units
   ansible.builtin.template:
     src: "{{ item }}.j2"
     dest: "/etc/systemd/system/{{ item }}"
@@ -121,9 +133,11 @@
     - llm-hub-red-recover.timer
     - llm-hub-red-prune.service
     - llm-hub-red-prune.timer
+    - llm-hub-red-cert-sync.service
+    - llm-hub-red-cert-sync.timer
   notify: Reload systemd
 
-- name: Enable recovery and prune timers
+- name: Enable recovery, prune, and cert-sync timers
   ansible.builtin.systemd:
     name: "{{ item }}"
     enabled: true
@@ -132,3 +146,4 @@
   loop:
     - llm-hub-red-recover.timer
     - llm-hub-red-prune.timer
+    - llm-hub-red-cert-sync.timer
