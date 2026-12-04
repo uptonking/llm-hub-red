@@ -119,6 +119,29 @@ for yml_tmpl in list(Path("stacks").glob("*/compose.yml.j2")) + list(Path("roles
             has_hc = "healthcheck" in svc_def or str(env_map.get("X_AUTHELIA_HEALTHCHECK", "")).lower() == "true"
             assert has_hc, f"{yml_tmpl}:{svc_name} ({host}) missing healthcheck"
 
+# Validate rendered proxy templates
+hy2_out = yaml.safe_load(
+    env.from_string(Path("roles/proxy/templates/hy2-config.yaml.j2").read_text()).render(
+        cluster=alt_cfg["cluster"],
+        proxy_node=alt_cfg["nodes"]["euworker_1"],
+        proxy_fqdn="euverge1.swap-test.example.org",
+        proxy_sec={"hy2_password": "pw", "hy2_obfs_password": "obfs"},
+    )
+)
+assert hy2_out["obfs"]["type"] == "salamander"
+assert hy2_out["quic"]["disablePathMTUDiscovery"] is True
+assert hy2_out["congestion"]["bbrProfile"] == "conservative"
+assert hy2_out["outbounds"][0]["direct"]["fastOpen"] is False
+
+import json
+vless_raw = env.from_string(Path("roles/proxy/templates/vless-config.json.j2").read_text()).render(
+    cluster=alt_cfg["cluster"],
+    proxy_sec={"vless_uuid": "uuid", "reality_private_key": "pk", "reality_short_id": "sid"},
+)
+vless_out = json.loads(vless_raw)
+assert "https+local://" not in vless_raw
+assert vless_out["dns"]["queryStrategy"] == "UseIPv4"
+
 # Validate ci-select-tags mapping
 spec = spec_from_file_location("ci_select_tags", "scripts/ci-select-tags.py")
 mod = module_from_spec(spec)

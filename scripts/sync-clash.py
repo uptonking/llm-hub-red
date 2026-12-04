@@ -75,14 +75,20 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
 
         if node["proxies"].get("hy2"):
             hop_range = node.get("hy2_hop_range", pdef["hy2_hop_range"])
+            hy2_port = int(pdef["hy2_port"])
             p = {
                 "name": f"{pname}-hy2",
                 "type": "hysteria2",
                 "server": fqdn,
-                "port": int(pdef["hy2_port"]),
-                "ports": str(hop_range),
-                "hop-interval": 30,
+                "port": hy2_port,
+                "ports": f"{hy2_port},{hop_range}",
+                "hop-interval": 120,
                 "password": sec["hy2_password"],
+                "obfs": "salamander",
+                "obfs-password": sec["hy2_obfs_password"],
+                "alpn": inline_seq(["h3"]),
+                "skip-cert-verify": False,
+                "udp-mtu": 1200,
                 "udp": True,
                 "sni": fqdn,
             }
@@ -91,7 +97,30 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
     return hosts_map, proxies, direct_domains
 
 
+def detect_physical_interface() -> str | None:
+    if sys.platform != "darwin":
+        return None
+    try:
+        out = subprocess.check_output(["route", "-n", "get", "default"], text=True, timeout=3)
+    except Exception:
+        return None
+    for line in out.splitlines():
+        if "interface:" in line:
+            iface = line.split("interface:", 1)[1].strip()
+            if iface and not iface.startswith("utun"):
+                return iface
+    return None
+
+
 def probe_proxies_live(mihomo_bin: str, hosts_map: dict[str, str], proxies: list[dict[str, Any]]) -> None:
+    phys_if = detect_physical_interface()
+    probe_proxies = []
+    for p in proxies:
+        cp = dict(p)
+        if phys_if:
+            cp["interface-name"] = phys_if
+        probe_proxies.append(cp)
+
     with tempfile.TemporaryDirectory(prefix="mihomo-probe-") as tmpdir:
         tmp = Path(tmpdir)
         cfg = {
@@ -105,9 +134,9 @@ def probe_proxies_live(mihomo_bin: str, hosts_map: dict[str, str], proxies: list
                 "use-hosts": True,
                 "nameserver": ["119.29.29.29", "223.5.5.5"],
             },
-            "proxies": proxies,
+            "proxies": probe_proxies,
             "proxy-groups": [
-                {"name": "TEST", "type": "select", "proxies": [p["name"] for p in proxies]}
+                {"name": "TEST", "type": "select", "proxies": [p["name"] for p in probe_proxies]}
             ],
             "rules": ["MATCH,TEST"],
         }
@@ -133,25 +162,27 @@ def probe_proxies_live(mihomo_bin: str, hosts_map: dict[str, str], proxies: list
                 out = proc.stdout.read() if proc.stdout else ""
                 raise RuntimeError(f"Mihomo controller failed to start: {out}")
 
+            if phys_if:
+                print(f"Direct ISP probe interface: {phys_if}")
             failures = []
-            for p in proxies:
+            for p in probe_proxies:
                 name = p["name"]
                 url = (
                     "http://127.0.0.1:19095/proxies/"
                     + urllib.parse.quote(name, safe="")
                     + "/delay?url="
-                    + urllib.parse.quote("https://www.gstatic.com/generate_204", safe="")
-                    + "&timeout=8000"
+                    + urllib.parse.quote("http://cp.cloudflare.com/generate_204", safe="")
+                    + "&timeout=2500"
                 )
                 last_exc: Exception | None = None
                 for attempt in range(3):
                     try:
-                        with urllib.request.urlopen(url, timeout=10) as resp:
+                        with urllib.request.urlopen(url, timeout=5) as resp:
                             data = json.loads(resp.read().decode())
                             delay = int(data.get("delay", 0))
                             if delay <= 0:
                                 raise RuntimeError(f"invalid delay {data}")
-                            print(f"PROBE OK  {name:<16} {delay} ms")
+                            print(f"PROBE OK  {name:<16} {delay} ms (attempt {attempt + 1}/3)")
                             last_exc = None
                             break
                     except Exception as exc:
@@ -159,6 +190,7 @@ def probe_proxies_live(mihomo_bin: str, hosts_map: dict[str, str], proxies: list
                         if attempt < 2:
                             time.sleep(1)
                 if last_exc is not None:
+                    print(f"PROBE ERR {name:<16} {last_exc}")
                     failures.append(f"{name}: {last_exc}")
 
             if failures:
@@ -195,12 +227,18 @@ def update_clash_yaml(
         else:
             existing_proxies.append(p)
 
+    preferred = [
+        "euverge1", "euverge2", "euverge3", "euverge0", "euverge4",
+        "euverge1-hy2", "euverge2-hy2", "euverge3-hy2", "euverge0-hy2", "euverge4-hy2",
+    ]
+    ordered_names = [n for n in preferred if n in new_names] + [n for n in new_names if n not in preferred]
+
     groups = data.setdefault("proxy-groups", [])
     eu_fallback_group = {
         "name": "EU-Fallback",
         "type": "fallback",
-        "proxies": inline_seq(new_names + ["DIRECT"]),
-        "url": "https://www.gstatic.com/generate_204",
+        "proxies": inline_seq(ordered_names + ["DIRECT"]),
+        "url": "http://cp.cloudflare.com/generate_204",
         "interval": 180,
     }
     group_idx = {g["name"]: i for i, g in enumerate(groups) if isinstance(g, dict) and "name" in g}
@@ -247,6 +285,17 @@ def update_clash_yaml(
         check=True,
     )
     os.replace(tmp_out, cfg_path)
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:9090/configs?force=true",
+            data=json.dumps({"path": str(cfg_path)}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urllib.request.urlopen(req, timeout=3):
+            pass
+    except Exception:
+        pass
     return f"UPDATED {cfg_path} (backup: {bak.name})"
 
 

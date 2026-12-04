@@ -5,14 +5,26 @@ tls:
 auth:
   type: password
   password: {{ proxy_sec.hy2_password }}
+obfs:
+  type: salamander
+  salamander:
+    password: {{ proxy_sec.hy2_obfs_password }}
+congestion:
+  type: bbr
+  bbrProfile: conservative
 ignoreClientBandwidth: true
 quic:
   initStreamReceiveWindow: {{ 4194304 if proxy_node.low_resource_profile | default(false) else 8388608 }}
   maxStreamReceiveWindow: {{ 4194304 if proxy_node.low_resource_profile | default(false) else 8388608 }}
   initConnReceiveWindow: {{ 10485760 if proxy_node.low_resource_profile | default(false) else 20971520 }}
   maxConnReceiveWindow: {{ 10485760 if proxy_node.low_resource_profile | default(false) else 20971520 }}
-  maxIdleTimeout: 60s
-  keepAlivePeriod: 10s
+  maxIdleTimeout: 120s
+  disablePathMTUDiscovery: true
+resolver:
+  type: udp
+  udp:
+    addr: 1.1.1.1:53
+    timeout: 4s
 masquerade:
   type: proxy
   proxy:
@@ -34,4 +46,4 @@ outbounds:
     type: direct
     direct:
       mode: 4
-      fastOpen: true
+      fastOpen: false

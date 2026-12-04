@@ -170,6 +170,7 @@ def main() -> int:
         if not p.get("reality_private_key") or not p.get("reality_public_key"):
             p["reality_private_key"], p["reality_public_key"] = gen_x25519(urlsafe=True)
         ensure(p, "hy2_password", lambda: secrets.token_hex(24))
+        ensure(p, "hy2_obfs_password", lambda: secrets.token_hex(16))
 
     write_sops(SECRETS_FILE, sec)
     write_sops(PROXIES_FILE, prx)
