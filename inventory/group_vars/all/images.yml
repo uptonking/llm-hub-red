@@ -18,5 +18,4 @@ images:
   woodpecker_agent: "woodpeckerci/woodpecker-agent:v3.17.0@sha256:03c7b1f7b2156d00fdf4c30da77ac2bfe88d09ed818ea4627f82835ad81a98c9"
   health_probe: "curlimages/curl:8.16.0@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6"
   aichor: "ghcr.io/uptonking/paseo-aichor:v0.11.2-agents-gh-2026.10.13@sha256:9124df449c54e13fc6ad7d2766c5a6cac59a187f80d6d309f72b515dccf221a2"
-  # Pinned in Step 6 right after GitHub Actions publishes the runner image:
-  ansible_runner: "ghcr.io/uptonking/llm-hub-red-runner:latest"
+  ansible_runner: "ghcr.io/uptonking/llm-hub-red-runner:latest@sha256:299e4d6b6051440aca427db6b0844dc50ad915a839ac26b0781f08673a5729d5"

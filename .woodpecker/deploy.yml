@@ -9,7 +9,7 @@ labels:
 
 steps:
   - name: deploy
-    image: ghcr.io/uptonking/llm-hub-red-runner:latest
+    image: ghcr.io/uptonking/llm-hub-red-runner:latest@sha256:299e4d6b6051440aca427db6b0844dc50ad915a839ac26b0781f08673a5729d5
     environment:
       CI: woodpecker
       SOPS_AGE_KEY_FILE: /run/ci-secrets/age.key

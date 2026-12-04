@@ -52,8 +52,7 @@ for sname, svc in cfg["services"].items():
         seen_subs.add(sub)
 
 for k, v in imgs.items():
-    if k != "ansible_runner":
-        assert "@sha256:" in v, f"image {k} must be digest-pinned: {v}"
+    assert "@sha256:" in v, f"image {k} must be digest-pinned: {v}"
 
 # Domain-swap Jinja render test
 alt_cfg = yaml.safe_load(Path("inventory/group_vars/all/cluster.yml").read_text())
