@@ -105,6 +105,11 @@ class CfClient:
         else:
             self._api("PUT", f"/zones/{self.zone_id}/rulesets/phases/http_request_firewall_custom/entrypoint", body)
 
+    def check_universal_ssl(self) -> list[dict[str, Any]]:
+        if self.use_cli:
+            return self._run_cli(["-z", self.zone_id, "ssl", "certificate-packs", "list"])
+        return self._api("GET", f"/zones/{self.zone_id}/ssl/certificate_packs")
+
 
 def build_desired_records(cfg: dict[str, Any], dkim_entries: list[str] | None = None) -> list[dict[str, Any]]:
     cluster = cfg["cluster"]
@@ -245,6 +250,13 @@ def main() -> int:
         print(f"APPLY WAF ({len(cf_cfg['cloudflare_waf_rules'])} rules) on {cfg['cluster']['domain']}")
         if not args.dry_run:
             client.set_waf_rules(cf_cfg["cloudflare_waf_rules"])
+            packs = client.check_universal_ssl()
+            active = [p for p in packs if p.get("status") == "active"]
+            if active:
+                for p in active:
+                    print(f"SSL OK pack={p.get('id')} ca={p.get('certificate_authority')}")
+            else:
+                print(f"WARN: no active Universal SSL certificate packs found on {cfg['cluster']['domain']}", file=sys.stderr)
     return 0
 
 

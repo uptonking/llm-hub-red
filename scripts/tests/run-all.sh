@@ -95,7 +95,7 @@ dummy_sec = {
     "cpapi": {"api_key": "k", "management_key": "m"},
     "cpamp": {"admin_key": "k"},
     "mail": {"admin_password": "p"},
-    "woodpecker": {"agent_secret": "a", "grpc_secret": "g", "github_client": "c", "github_secret": "s"},
+    "woodpecker": {"agent_secret": "a", "github_client": "c", "github_secret": "s"},
     "aichor": {"password": "p"},
 }
 for yml_tmpl in list(Path("stacks").glob("*/compose.yml.j2")) + list(Path("roles").glob("*/templates/*compose.yml.j2")):
@@ -146,6 +146,7 @@ vless_out = json.loads(vless_raw)
 assert "https+local://" not in vless_raw
 assert vless_out["dns"]["queryStrategy"] == "UseIPv4"
 assert vless_out["outbounds"][0]["settings"]["domainStrategy"] == "ForceIPv4"
+assert vless_out["policy"]["levels"]["0"]["handshake"] >= 8
 assert "::/0" in vless_out["routing"]["rules"][0]["ip"]
 
 # Validate ci-select-tags mapping
@@ -176,8 +177,31 @@ filer_cfg = yaml.safe_load(
 )
 assert "office" not in filer_cfg.get("integrations", {}), "filer must not configure OnlyOffice"
 assert filer_cfg["auth"]["methods"]["oidc"]["enabled"] is True
+assert "172.16.0.0/12" in (filer_cfg["http"].get("trustedProxies") or [])
 assert "swap-test.example.org" in filer_cfg["http"]["externalUrl"]
 assert "swap-test.example.org" in filer_cfg["auth"]["methods"]["oidc"]["issuerUrl"]
+
+auther_compose = Path("stacks/auther/compose.yml.j2").read_text()
+assert "AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET" in auther_compose
+assert "AUTHELIA_JWT_SECRET:" not in auther_compose
+
+cpapi_rendered = yaml.safe_load(
+    env.from_string(Path("stacks/cpapi/compose.yml.j2").read_text()).render(
+        services=alt_cfg["services"],
+        images=imgs,
+        cluster=alt_cfg["cluster"],
+    )
+)
+assert set(cpapi_rendered["services"]) == {"cpapi"}
+
+cert_sync_rendered = env.from_string(Path("roles/host_base/templates/llm-hub-red-cert-sync.sh.j2").read_text()).render(
+    inventory_hostname="euworker_3",
+    cluster=alt_cfg["cluster"],
+    nodes=alt_cfg["nodes"],
+    services=alt_cfg["services"],
+)
+assert "swap-test.example.org" in cert_sync_rendered
+assert cfg["cluster"]["domain"] not in cert_sync_rendered
 
 w4_services = {k: dict(v) for k, v in alt_cfg["services"].items()}
 w4_services["aichor"]["enabled"] = True
@@ -189,6 +213,17 @@ w4_caddy = env.from_string(Path("roles/caddy/templates/Caddyfile.worker.j2").rea
 )
 assert "header_up Host aichor.swap-test.example.org:443" in w4_caddy
 assert "header_up Host filer.swap-test.example.org\n" in w4_caddy
+assert "import common_proxy" not in w4_caddy
+w3_caddy = env.from_string(Path("roles/caddy/templates/Caddyfile.worker.j2").read_text()).render(
+    inventory_hostname="euworker_3",
+    cluster=alt_cfg["cluster"],
+    nodes=alt_cfg["nodes"],
+    services=w4_services,
+)
+assert w3_caddy.count("import common_proxy") == 1
+for blk in w3_caddy.split("\nhttp://"):
+    if ":8080 {" in blk:
+        assert "import common_proxy" not in blk.split("\n}\n\n", 1)[0]
 
 print("OK: inventory, schema, Caddy, compose caps/healthchecks, and CI tag tests passed.")
 PY

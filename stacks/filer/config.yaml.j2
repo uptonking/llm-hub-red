@@ -3,6 +3,10 @@ http:
   baseURL: "/"
   listen: "0.0.0.0"
   trustProxyHeaders: true
+  trustedProxies:
+    - "127.0.0.1/32"
+    - "10.77.0.0/24"
+    - "172.16.0.0/12"
   externalUrl: "https://{{ services.filer.subdomain }}.{{ cluster.domain }}"
 server:
   disablePreviews: false

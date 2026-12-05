@@ -15,7 +15,6 @@ images:
   mail: "stalwartlabs/stalwart:v0.16.27@sha256:c429b311c93db5606598abc1c68225a85a6953183848ae01bee9c6a98885836c"
   woodpecker_server: "woodpeckerci/woodpecker-server:v3.17.0@sha256:23bdea05bc35ce150d9ba768889c3f00b3a618785c85b268e8fbf9b06d5a21e0"
   woodpecker_agent: "woodpeckerci/woodpecker-agent:v3.17.0@sha256:03c7b1f7b2156d00fdf4c30da77ac2bfe88d09ed818ea4627f82835ad81a98c9"
-  health_probe: "curlimages/curl:8.16.0@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6"
   filer: "gtstef/filebrowser:2.1.0-stable-slim@sha256:1396300152b59316f30edb468115acd3b8eaa3fc442dee1b5d8194b7be9b2fae"
   aichor: "ghcr.io/uptonking/llm-hub-red-aichor:v0.19.1@sha256:ea4ca3ae277c152d3341d3d1d47f20139e7a841d2e5031f922bbb55eaa831d77"
   ansible_runner: "ghcr.io/uptonking/llm-hub-red-runner:latest@sha256:299e4d6b6051440aca427db6b0844dc50ad915a839ac26b0781f08673a5729d5"

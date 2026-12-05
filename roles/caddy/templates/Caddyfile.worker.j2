@@ -65,7 +65,6 @@ http://:8081 {
 }
 {% else %}
 http://{{ svc.subdomain }}.{{ cluster.domain }}:8080 {
-	import common_proxy
 {% if sname == 'aichorouter' %}
 	@api_noslash path /api/log /api/channel
 	rewrite @api_noslash {http.request.uri.path}/

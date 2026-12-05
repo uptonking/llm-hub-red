@@ -7,7 +7,7 @@ ANSIBLE_PLAYBOOK := $(UV) run ansible-playbook
 TAGS ?= all
 LIMIT ?= all
 
-.PHONY: help setup init-secrets lint test dns waf bootstrap deploy recover clash verify
+.PHONY: help setup init-secrets lint test dns waf bootstrap deploy recover clash verify verify-proxies
 
 help:
 	@printf 'Targets:\n'
@@ -22,6 +22,7 @@ help:
 	@printf '  make recover       Run local recovery check across nodes\n'
 	@printf '  make clash         Verify 10 live proxies & update local Clash verge2609.yaml\n'
 	@printf '  make verify        Verify live HTTPS services, WireGuard, firewall, and ports\n'
+	@printf '  make verify-proxies Verify 10 .eu.org proxies IPv4 egress and zero IPv6 leak\n'
 
 setup:
 	chmod +x scripts/setup-deps.sh
@@ -60,3 +61,6 @@ clash:
 
 verify:
 	$(UV) run python3 scripts/verify-cluster.py
+
+verify-proxies:
+	$(UV) run python3 scripts/sync-clash.py --config /Users/yaoo/.config/clash.meta/verge2609.yaml --verify-egress

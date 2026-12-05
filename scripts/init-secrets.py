@@ -155,7 +155,7 @@ def main() -> int:
 
     wp = ensure(sec, "woodpecker", dict)
     ensure(wp, "agent_secret", lambda: secrets.token_hex(32))
-    ensure(wp, "grpc_secret", lambda: secrets.token_hex(32))
+    wp.pop("grpc_secret", None)
     ensure(wp, "github_client", lambda: os.environ.get("WOODPECKER_GITHUB_CLIENT", "PENDING_GITHUB_OAUTH"))
     ensure(wp, "github_secret", lambda: os.environ.get("WOODPECKER_GITHUB_SECRET", "PENDING_GITHUB_OAUTH"))
 

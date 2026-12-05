@@ -237,8 +237,9 @@ def update_clash_yaml(
             existing_proxies.append(p)
 
     preferred = [
-        "euverge1", "euverge2", "euverge3", "euverge0", "euverge4",
-        "euverge1-hy2", "euverge2-hy2", "euverge3-hy2", "euverge0-hy2", "euverge4-hy2",
+        "euverge0-hy2", "euverge1-hy2", "euverge2-hy2", "euverge3-hy2",
+        "euverge0", "euverge1", "euverge2", "euverge3",
+        "euverge4-hy2", "euverge4",
     ]
     ordered_names = [n for n in preferred if n in new_names] + [n for n in new_names if n not in preferred]
 
@@ -316,14 +317,84 @@ def update_clash_yaml(
     return f"UPDATED {cfg_path} (backup: {bak.name})"
 
 
+def verify_egress_live(mihomo_bin: str, cfg_path: Path) -> None:
+    yaml = YAML()
+    data = yaml.load(cfg_path.read_text())
+    hosts_map = {str(k): str(v) for k, v in (data.get("hosts") or {}).items() if re.match(r"^euverge\d+\.", str(k))}
+    eu_proxies = [p for p in data.get("proxies", []) if isinstance(p, dict) and str(p.get("name", "")).startswith("euverge")]
+    if not eu_proxies:
+        raise SystemExit(f"No euverge* proxies found in {cfg_path}")
+
+    phys_if = detect_physical_interface()
+    probe_proxies = [{**dict(p), "interface-name": phys_if} if phys_if else dict(p) for p in eu_proxies]
+    listeners = [
+        {"name": f"egress-{i}", "type": "http", "port": 19120 + i, "listen": "127.0.0.1", "proxy": p["name"]}
+        for i, p in enumerate(probe_proxies)
+    ]
+    with tempfile.TemporaryDirectory(prefix="mihomo-egress-") as tmpdir:
+        tmp = Path(tmpdir)
+        cfg = {
+            "log-level": "silent",
+            "ipv6": False,
+            "hosts": hosts_map,
+            "dns": {"enable": True, "ipv6": False, "use-hosts": True, "enhanced-mode": "normal", "nameserver": ["223.5.5.5", "1.1.1.1"]},
+            "listeners": listeners,
+            "proxies": probe_proxies,
+        }
+        cfg_file = tmp / "egress.yaml"
+        with cfg_file.open("w") as f:
+            yaml.dump(cfg, f)
+
+        proc = subprocess.Popen(
+            [mihomo_bin, "-d", str(tmp), "-f", str(cfg_file)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            time.sleep(1.5)
+            failures: list[str] = []
+            for idx, p in enumerate(probe_proxies):
+                port = 19120 + idx
+                expected_ip = hosts_map.get(str(p.get("server", "")), "")
+                r4 = subprocess.run(
+                    ["curl", "-fsS", "--max-time", "8", "-x", f"http://127.0.0.1:{port}", "https://api64.ipify.org"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                r6 = subprocess.run(
+                    ["curl", "-fsS", "--max-time", "6", "-x", f"http://127.0.0.1:{port}", "https://api6.ipify.org"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                ip4 = r4.stdout.strip() if r4.returncode == 0 else f"ERR({r4.returncode})"
+                ip6_leaked = r6.returncode == 0 and bool(r6.stdout.strip())
+                ok = r4.returncode == 0 and (not expected_ip or ip4 == expected_ip) and not ip6_leaked
+                ip6_label = f"LEAK({r6.stdout.strip()})" if ip6_leaked else f"BLOCKED({r6.returncode})"
+                print(f"{'OK  ' if ok else 'FAIL'} {p['name']:14s} ipv4={ip4:16s} ipv6={ip6_label}")
+                if not ok:
+                    failures.append(f"{p['name']}: ipv4={ip4} expected={expected_ip} ipv6={ip6_label}")
+            if failures:
+                raise SystemExit("Proxy egress verification failed:\n  " + "\n  ".join(failures))
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
     parser.add_argument("--probe-only", action="store_true")
+    parser.add_argument("--verify-egress", action="store_true")
     args = parser.parse_args()
 
-    payload = json.load(sys.stdin)
     mihomo_bin = find_mihomo()
+    if args.verify_egress:
+        verify_egress_live(mihomo_bin, Path(args.config))
+        return 0
+
+    payload = json.load(sys.stdin)
     hosts_map, proxies, direct_domains = build_proxy_entries(payload)
     probe_proxies_live(mihomo_bin, hosts_map, proxies)
     if args.probe_only:
