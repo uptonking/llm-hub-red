@@ -2,8 +2,6 @@
 - name: Bootstrap all cluster VPS hosts over public IPs
   hosts: cluster_nodes
   gather_facts: true
-  vars:
-    deploy_transport: public
   roles:
     - role: host_base
       tags: [host_base, bootstrap]

@@ -80,6 +80,12 @@ class CfClient:
         else:
             self._api("PUT", f"/zones/{self.zone_id}/dns_records/{rec_id}", payload)
 
+    def delete_dns(self, rec_id: str) -> None:
+        if self.use_cli:
+            self._run_cli(["-z", self.zone_id, "dns", "records", "delete", rec_id])
+        else:
+            self._api("DELETE", f"/zones/{self.zone_id}/dns_records/{rec_id}")
+
     def set_ssl_full(self) -> None:
         if self.use_cli:
             self._run_cli(["-z", self.zone_id, "zones", "settings", "edit", "ssl", "--body", json.dumps({"value": "full"})])
@@ -162,19 +168,39 @@ def build_desired_records(cfg: dict[str, Any], dkim_entries: list[str] | None = 
     return records
 
 
-def sync_dns(client: CfClient, cfg: dict[str, Any], dry_run: bool, dkim_entries: list[str] | None) -> None:
+def sync_dns(
+    client: CfClient,
+    cfg: dict[str, Any],
+    dry_run: bool,
+    prune: bool,
+    dkim_entries: list[str] | None,
+) -> None:
     if not dry_run:
         client.set_ssl_full()
     existing = client.list_dns()
     desired = build_desired_records(cfg, dkim_entries=dkim_entries)
+    domain = cfg["cluster"]["domain"]
 
     idx: dict[tuple[str, str], dict[str, Any]] = {}
     for rec in existing:
         key = (rec["type"], rec["name"])
-        if rec["type"] == "TXT" and rec["name"] == cfg["cluster"]["domain"]:
+        if rec["type"] == "TXT" and rec["name"] == domain:
             if not str(rec.get("content", "")).startswith("v=spf1"):
                 continue
         idx[key] = rec
+
+    desired_a_names = {rec["name"] for rec in desired if rec["type"] == "A"}
+    if prune:
+        disabled_fqdns = {
+            f"{svc['subdomain']}.{domain}"
+            for svc in cfg["services"].values()
+            if not svc.get("enabled") and svc.get("subdomain")
+        }
+        for rec in existing:
+            if rec["type"] == "A" and rec["name"] in disabled_fqdns and rec["name"] not in desired_a_names:
+                print(f"DELETE A {rec['name']} -> {rec['content']}")
+                if not dry_run:
+                    client.delete_dns(rec["id"])
 
     for rec in desired:
         key = (rec["type"], rec["name"])
@@ -201,6 +227,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["dns", "waf", "all"])
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--prune", action="store_true", help="Delete stale A records for disabled services")
     parser.add_argument("--dkim", action="append", default=[], help="Optional selector._domainkey=v=DKIM1... TXT entry")
     args = parser.parse_args()
 
@@ -209,7 +236,7 @@ def main() -> int:
     client = CfClient(cfg["cluster"]["domain"])
 
     if args.action in ("dns", "all"):
-        sync_dns(client, cfg, args.dry_run, args.dkim)
+        sync_dns(client, cfg, args.dry_run, args.prune, args.dkim)
     if args.action in ("waf", "all"):
         print(f"APPLY WAF ({len(cf_cfg['cloudflare_waf_rules'])} rules) on {cfg['cluster']['domain']}")
         if not args.dry_run:

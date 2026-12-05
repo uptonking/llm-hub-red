@@ -7,7 +7,7 @@ STATE_DIR="/opt/llm-hub-red/state"
 
 docker network inspect platform_edge >/dev/null 2>&1 || docker network create platform_edge >/dev/null
 
-ordered_stacks=(caddy postgres redis beszel-agent beszel-hub woodpecker auther gtea aichorouter cpapi cpamp mail aichor proxy-vless proxy-hy2)
+ordered_stacks=(caddy postgres redis beszel-agent beszel-hub woodpecker auther gtea filer aichorouter cpapi cpamp mail aichor proxy-vless proxy-hy2)
 
 recover_stack() {
 	local name="$1"

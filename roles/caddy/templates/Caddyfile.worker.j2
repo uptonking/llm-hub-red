@@ -72,7 +72,7 @@ http://{{ svc.subdomain }}.{{ cluster.domain }}:8080 {
 {% endif %}
 	reverse_proxy {{ sname }}:{{ svc.port }} {
 		flush_interval -1
-		header_up Host {{ svc.subdomain }}.{{ cluster.domain }}
+		header_up Host {{ svc.subdomain }}.{{ cluster.domain }}{{ ':443' if sname == 'aichor' else '' }}
 		header_up X-Forwarded-Host {{ svc.subdomain }}.{{ cluster.domain }}
 		header_up X-Forwarded-Proto https
 		import forward_verified_client_ip

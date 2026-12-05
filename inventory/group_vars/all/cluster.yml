@@ -207,16 +207,28 @@ services:
       - selector: "v1-ed25519-20261204._domainkey"
         value: "v=DKIM1; k=ed25519; p=hi0pmogyYIiISR80Umxq+7s6e3Rb9Z1K0asTI6+pw7w="
   aichor:
-    enabled: false
+    enabled: true
     node: euworker_4
     subdomain: aichor
     exposure: leader_proxy
     port: 6767
     health_path: /api/health
-    mem_limit: 900m
-    cpus: "0.80"
+    mem_limit: 1024m
+    cpus: "1.00"
     pids_limit: 384
     state_paths:
       - home/.paseo/server-id
       - home/.paseo/daemon-keypair.json
       - home/.paseo/config.json
+  filer:
+    enabled: true
+    node: euworker_4
+    subdomain: filer
+    exposure: leader_proxy
+    port: 8080
+    health_path: /health
+    mem_limit: 384m
+    cpus: "0.60"
+    pids_limit: 128
+    state_paths:
+      - data/database.sqlite

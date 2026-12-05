@@ -114,17 +114,18 @@ def main() -> int:
     ensure(cf, "api_token", lambda: os.environ.get("CLOUDFLARE_API_TOKEN", "PENDING_SET_VIA_SOPS"))
 
     beszel = ensure(sec, "beszel", dict)
+    beszel.pop("hub_ssh_private_key", None)
+    beszel.pop("hub_ssh_public_key", None)
     ensure(beszel, "agent_token", lambda: secrets.token_hex(16))
     ensure(beszel, "admin_email", lambda: cluster_cfg["cluster"]["acme_email"])
     ensure(beszel, "admin_password", lambda: secrets.token_hex(16))
-    if not beszel.get("hub_ssh_private_key") or not beszel.get("hub_ssh_public_key"):
-        beszel["hub_ssh_private_key"], beszel["hub_ssh_public_key"] = gen_ed25519_ssh()
 
     auther = ensure(sec, "auther", dict)
     for k in ("session_secret", "storage_encryption_key", "jwt_secret", "oidc_hmac_secret"):
         ensure(auther, k, lambda: secrets.token_hex(32))
     ensure(auther, "admin_password", lambda: secrets.token_hex(16))
     ensure(auther, "oidc_gtea_secret", lambda: secrets.token_hex(24))
+    ensure(auther, "oidc_filer_secret", lambda: secrets.token_hex(24))
 
     pg = ensure(sec, "postgres", dict)
     ensure(pg, "superuser_password", lambda: secrets.token_hex(24))
@@ -160,6 +161,9 @@ def main() -> int:
 
     aichor = ensure(sec, "aichor", dict)
     ensure(aichor, "password", lambda: secrets.token_hex(24))
+
+    filer = ensure(sec, "filer", dict)
+    ensure(filer, "admin_password", lambda: secrets.token_hex(16))
 
     prx = load_sops_or_empty(PROXIES_FILE)
     proxy_nodes = ensure(prx, "proxy_secrets", dict)

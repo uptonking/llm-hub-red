@@ -62,7 +62,6 @@ services:
     environment:
       WOODPECKER_SERVER: woodpecker-server:9000
       WOODPECKER_AGENT_SECRET: ${WOODPECKER_AGENT_SECRET}
-      WOODPECKER_GRPC_SECRET: ${WOODPECKER_GRPC_SECRET}
       WOODPECKER_MAX_WORKFLOWS: "1"
       WOODPECKER_HOSTNAME: {{ inventory_hostname }}
       WOODPECKER_AGENT_LABELS: "hostname={{ inventory_hostname }}"

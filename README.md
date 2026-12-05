@@ -12,7 +12,7 @@ All inter-node traffic traverses the Kernel WireGuard mesh (`10.77.0.0/24`, UDP 
 | `euworker_1` | `37.114.48.113` | `10.77.0.11` | 1971 MiB | Caddy, `euverge1`, `euverge1-hy2` (hop `20001-30000/udp`), Beszel Agent, `postgres` (bound strictly to `10.77.0.11:5432`) |
 | `euworker_2` | `185.45.194.24` | `10.77.0.12` | 1964 MiB | Caddy, `euverge2`, `euverge2-hy2` (hop `20001-30000/udp`), Beszel Agent, `redis` (bound strictly to `10.77.0.12:6379`), `gtea` (Gitea SQLite + Authelia OIDC SSO) |
 | `euworker_3` | `195.170.172.228` | `10.77.0.13` | 1973 MiB | Caddy, `euverge3`, `euverge3-hy2` (hop `20001-30000/udp`), Beszel Agent, `aichorouter`, `cpapi`, `cpamp`, `mail` (Stalwart Mail: direct `25,443,465,587,993,4190/tcp`) |
-| `euworker_4` | `62.105.222.178` | `10.77.0.14` | 3922 MiB | Caddy, `euverge4`, `euverge4-hy2` (hop `20001-30000/udp`), Beszel Agent (`aichor` scaffolded, `enabled: false`) |
+| `euworker_4` | `62.105.222.178` | `10.77.0.14` | 3922 MiB | Caddy, `euverge4`, `euverge4-hy2` (hop `20001-30000/udp`), Beszel Agent, `filer` (FileBrowser Quantum + Authelia OIDC), `aichor` (Paseo `v0.19.1` + bundled agent CLIs) |
 
 ## Operational Guardrails
 
@@ -42,6 +42,7 @@ make deploy                     # Reconcile firewall, Caddy, Beszel, databases, 
 make deploy TAGS=aichorouter    # Deploy a specific service/role tag (optionally add LIMIT=euworker_3)
 make clash                      # Probe all 10 live proxies via verge-mihomo and update local Clash Verge YAML
 make recover                    # Trigger local container recovery across nodes
+make verify                     # Verify live HTTPS endpoints, WireGuard, firewall, and ports
 ```
 
 ## Customization & Secrets Management
@@ -55,8 +56,7 @@ make recover                    # Trigger local container recovery across nodes
   sops inventory/group_vars/all/proxies.sops.yml
   ```
 
-## Activating Woodpecker GitHub OAuth
+## Woodpecker CI/CD & Image Builds
 
-1. Create a GitHub OAuth App with callback URL `https://ci.aichorage.dpdns.org/authorize`.
-2. Edit `inventory/group_vars/all/secrets.sops.yml` (`sops inventory/group_vars/all/secrets.sops.yml`) and replace `woodpecker.github_client` and `woodpecker.github_secret` (currently `PENDING_GITHUB_OAUTH`).
-3. Run `make deploy TAGS=woodpecker`, then push any commit to `main` (or run a manual pipeline) to trigger automated CI/CD deploys from `euleader`.
+- `.github/workflows/aichor-image.yml` and `.github/workflows/runner-image.yml` publish digest-pinnable multi-tool container images (`llm-hub-red-aichor` and `llm-hub-red-runner`) to GHCR.
+- Woodpecker CI (`https://ci.aichorage.dpdns.org`) runs on `euleader`, decodes SOPS/`age` inside the runner, maps `git diff` paths via `scripts/ci-select-tags.py`, and deploys changed roles/services over WireGuard.

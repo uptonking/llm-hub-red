@@ -7,7 +7,7 @@ ANSIBLE_PLAYBOOK := $(UV) run ansible-playbook
 TAGS ?= all
 LIMIT ?= all
 
-.PHONY: help setup init-secrets lint test dns waf bootstrap deploy recover clash
+.PHONY: help setup init-secrets lint test dns waf bootstrap deploy recover clash verify
 
 help:
 	@printf 'Targets:\n'
@@ -21,6 +21,7 @@ help:
 	@printf '  make deploy        Deploy/reconcile cluster services (TAGS=..., LIMIT=...)\n'
 	@printf '  make recover       Run local recovery check across nodes\n'
 	@printf '  make clash         Verify 10 live proxies & update local Clash verge2609.yaml\n'
+	@printf '  make verify        Verify live HTTPS services, WireGuard, firewall, and ports\n'
 
 setup:
 	chmod +x scripts/setup-deps.sh
@@ -56,3 +57,6 @@ recover:
 
 clash:
 	$(ANSIBLE_PLAYBOOK) playbooks/clash-local.yml
+
+verify:
+	$(UV) run python3 scripts/verify-cluster.py

@@ -54,16 +54,20 @@ http://:8081 {
 {% if svc.node == cluster.leader_node %}
 	reverse_proxy {{ leader_upstreams.get(sname, sname) }}:{{ svc.port }} {
 		flush_interval -1
-		import forward_verified_client_ip
-{% if sname == 'auther' %}
 		header_up X-Forwarded-Host {host}
 		header_up X-Forwarded-Proto {scheme}
-{% endif %}
+		import forward_verified_client_ip
 	}
 {% else %}
 	reverse_proxy http://{{ nodes[svc.node].wg_ip }}:{{ cluster.worker_http_port }} {
 		flush_interval -1
+		transport http {
+			keepalive 90s
+			keepalive_idle_conns 32
+		}
 		header_up Host {host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto https
 		import forward_verified_client_ip
 {% if svc.health_path %}
 		health_uri {{ svc.health_path }}

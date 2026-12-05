@@ -1,0 +1,45 @@
+name: llm-hub-red-filer
+services:
+  filer:
+    image: {{ images.filer }}
+    container_name: llm-hub-red-filer
+    user: "0:0"
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: {{ services.filer.mem_limit }}
+    cpus: "{{ services.filer.cpus }}"
+    pids_limit: {{ services.filer.pids_limit }}
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    environment:
+      TZ: {{ cluster.timezone }}
+      FILER_ADMIN_PASSWORD: ${FILER_ADMIN_PASSWORD}
+      FILER_OIDC_SECRET: ${FILER_OIDC_SECRET}
+      FILER_OIDC_DISCOVERY_URL: "{{ ('https://' ~ services.auther.subdomain ~ '.' ~ cluster.domain ~ '/.well-known/openid-configuration') if services.auther.enabled else '' }}"
+      GOMEMLIMIT: 300MiB
+      GOGC: "50"
+    volumes:
+      - /opt/llm-hub-red/data/filer/data:/home/filebrowser/data
+      - /opt/llm-hub-red/data/filer/shared:/srv/shared
+      - /opt/llm-hub-red/data/filer/personal:/srv/personal
+      - ./config.yaml:/home/filebrowser/config/config.yaml:ro
+      - ./entrypoint.sh:/entrypoint.sh:ro
+    networks:
+      filer_private:
+      platform_edge:
+        aliases:
+          - filer
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 http://127.0.0.1:8080/health | grep -Fq '\"message\":\"ok\"'"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+networks:
+  filer_private:
+    name: llm-hub-red-filer-private
+  platform_edge:
+    name: platform_edge
+    external: true

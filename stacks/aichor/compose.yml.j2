@@ -9,6 +9,7 @@ services:
     mem_limit: {{ services.aichor.mem_limit }}
     cpus: "{{ services.aichor.cpus }}"
     pids_limit: {{ services.aichor.pids_limit }}
+    entrypoint: ["/bin/sh", "/aichor-entrypoint.sh"]
     environment:
       TZ: {{ cluster.timezone }}
       PASEO_HOME: /home/paseo/.paseo
@@ -23,6 +24,7 @@ services:
     volumes:
       - /opt/llm-hub-red/data/aichor/home:/home/paseo
       - /opt/llm-hub-red/data/aichor/workspace:/workspace
+      - ./entrypoint.sh:/aichor-entrypoint.sh:ro
     networks:
       aichor_private:
       platform_edge:

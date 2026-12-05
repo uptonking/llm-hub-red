@@ -1,0 +1,70 @@
+http:
+  port: 8080
+  baseURL: "/"
+  listen: "0.0.0.0"
+  trustProxyHeaders: true
+  externalUrl: "https://{{ services.filer.subdomain }}.{{ cluster.domain }}"
+server:
+  disablePreviews: false
+  disablePreviewResize: false
+  disableUpdateCheck: true
+  numImageProcessors: 2
+  database:
+    path: "/home/filebrowser/data/database.sqlite"
+  indexSqlConfig:
+    walMode: true
+    batchSize: 1000
+    cacheSizeMB: 32
+  filesystem:
+    createFilePermission: "644"
+    createDirectoryPermission: "755"
+  logging:
+    - levels: "warning|error"
+      output: "stdout"
+      apiFilter: "disabled"
+  sources:
+    - path: "/srv/shared"
+      name: "Shared"
+      config:
+        defaultEnabled: true
+        createUserDir: false
+        defaultUserScope: "/"
+        defaultPermissions:
+          view: true
+          download: true
+          modify: true
+          create: true
+          delete: true
+    - path: "/srv/personal"
+      name: "Personal"
+      config:
+        defaultEnabled: true
+        createUserDir: true
+        defaultUserScope: "/"
+        defaultPermissions:
+          view: true
+          download: true
+          modify: true
+          create: true
+          delete: true
+auth:
+  methods:
+    password:
+      enabled: true
+      signup: false
+      minLength: 8
+      adminUsername: "admin"
+      adminPassword: "${FILER_ADMIN_PASSWORD}"
+{% if services.auther.enabled %}
+    oidc:
+      enabled: true
+      clientId: "filer"
+      clientSecret: "${FILER_OIDC_SECRET}"
+      issuerUrl: "https://{{ services.auther.subdomain }}.{{ cluster.domain }}"
+      scopes: "openid email profile groups"
+      userIdentifier: "preferred_username"
+      groupsClaim: "groups"
+      adminGroup: "admins"
+{% endif %}
+shareDefaults:
+  quotaLimitBytes: 1073741824

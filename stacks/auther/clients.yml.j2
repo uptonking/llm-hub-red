@@ -22,3 +22,16 @@ identity_providers:
         authorization_policy: one_factor
         consent_mode: implicit
         token_endpoint_auth_method: client_secret_basic
+      - client_id: filer
+        client_name: Filer
+        client_secret: '__AUTHER_OIDC_FILER_CLIENT_SECRET__'
+        redirect_uris:
+          - 'https://{{ services.filer.subdomain }}.{{ cluster.domain }}/api/auth/oidc/callback'
+        scopes:
+          - openid
+          - email
+          - profile
+          - groups
+        authorization_policy: one_factor
+        consent_mode: implicit
+        token_endpoint_auth_method: client_secret_basic

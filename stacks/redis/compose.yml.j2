@@ -22,6 +22,14 @@ services:
       - 192mb
       - --maxmemory-policy
       - allkeys-lru
+      - --lazyfree-lazy-eviction
+      - "yes"
+      - --lazyfree-lazy-expire
+      - "yes"
+      - --lazyfree-lazy-server-del
+      - "yes"
+      - --tcp-keepalive
+      - "60"
       - --appendonly
       - "yes"
       - --save
