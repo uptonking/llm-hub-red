@@ -1,5 +1,7 @@
 FROM alpine:3.21
 
+LABEL org.opencontainers.image.source="https://github.com/uptonking/llm-hub-red"
+
 RUN apk add --no-cache \
     bash \
     ansible-core \
