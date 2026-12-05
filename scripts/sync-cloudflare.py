@@ -89,8 +89,12 @@ class CfClient:
     def set_ssl_full(self) -> None:
         if self.use_cli:
             self._run_cli(["-z", self.zone_id, "zones", "settings", "edit", "ssl", "--body", json.dumps({"value": "full"})])
+            self._run_cli(
+                ["-z", self.zone_id, "zones", "settings", "edit", "always_use_https", "--body", json.dumps({"value": "off"})]
+            )
         else:
             self._api("PATCH", f"/zones/{self.zone_id}/settings/ssl", {"value": "full"})
+            self._api("PATCH", f"/zones/{self.zone_id}/settings/always_use_https", {"value": "off"})
 
     def set_waf_rules(self, rules: list[dict[str, Any]]) -> None:
         body = {"description": "llm-hub-red edge scanner protection", "rules": rules}

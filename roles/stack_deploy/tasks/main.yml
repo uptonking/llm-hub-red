@@ -35,6 +35,7 @@
       loop: "{{ stack_deploy_files.files }}"
       when: item.path.endswith('.j2')
       no_log: "{{ '.env' in (item.path | basename) }}"
+      register: stack_deploy_rendered
 
     - name: Copy static files for {{ stack_deploy_name }}
       ansible.builtin.copy:
@@ -43,6 +44,7 @@
         mode: "{{ '0755' if item.path.endswith('.sh') else '0644' }}"
       loop: "{{ stack_deploy_files.files }}"
       when: not item.path.endswith('.j2')
+      register: stack_deploy_copied
 
     - name: Write state_paths.txt for {{ stack_deploy_name }}
       ansible.builtin.copy:
@@ -70,6 +72,7 @@
         pull: policy
         wait: true
         wait_timeout: 120
+        recreate: "{{ 'always' if (stack_deploy_rendered.changed or stack_deploy_copied.changed) else 'auto' }}"
         remove_orphans: true
 
     - name: Mark stack as initialized and enabled for {{ stack_deploy_name }}

@@ -23,7 +23,7 @@ services:
 {% endif %}
       - "127.0.0.1:{{ cluster.masquerade_http_port }}:8081/tcp"
     volumes:
-      - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./config:/etc/caddy:ro
       - ./data:/data
       - ./caddy-config:/config
     networks:

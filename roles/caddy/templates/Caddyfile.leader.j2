@@ -21,6 +21,14 @@
 	}
 }
 
+(http01_acme) {
+	tls {
+		issuer acme {
+			disable_tlsalpn_challenge
+		}
+	}
+}
+
 (forward_verified_client_ip) {
 	header_up CF-Connecting-IP {client_ip}
 	header_up X-Forwarded-For {client_ip}
@@ -33,11 +41,7 @@ http://:8081 {
 
 {% if nodes[cluster.leader_node].proxies.hy2 | default(false) %}
 {{ nodes[cluster.leader_node].proxy_name }}.{{ cluster.domain }} {
-	tls {
-		issuer acme {
-			disable_tlsalpn_challenge
-		}
-	}
+	import http01_acme
 	respond "OK" 200
 }
 {% endif %}
@@ -46,6 +50,7 @@ http://:8081 {
 {% for sname, svc in services.items() %}
 {% if svc.enabled and svc.subdomain and svc.exposure != 'direct_and_proxy' %}
 {{ svc.subdomain }}.{{ cluster.domain }} {
+	import http01_acme
 	import common_proxy
 {% if sname == 'aichorouter' %}
 	@api_noslash path /api/log /api/channel
@@ -54,8 +59,6 @@ http://:8081 {
 {% if svc.node == cluster.leader_node %}
 	reverse_proxy {{ leader_upstreams.get(sname, sname) }}:{{ svc.port }} {
 		flush_interval -1
-		header_up X-Forwarded-Host {host}
-		header_up X-Forwarded-Proto {scheme}
 		import forward_verified_client_ip
 	}
 {% else %}
@@ -66,8 +69,6 @@ http://:8081 {
 			keepalive_idle_conns 32
 		}
 		header_up Host {host}
-		header_up X-Forwarded-Host {host}
-		header_up X-Forwarded-Proto https
 		import forward_verified_client_ip
 {% if svc.health_path %}
 		health_uri {{ svc.health_path }}

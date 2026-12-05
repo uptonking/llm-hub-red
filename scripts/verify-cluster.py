@@ -19,7 +19,7 @@ CLUSTER_FILE = ROOT / "inventory/group_vars/all/cluster.yml"
 
 def check_https(name: str, url: str) -> tuple[str, bool, str]:
     t0 = time.monotonic()
-    req = urllib.request.Request(url, method="GET")
+    req = urllib.request.Request(url, method="GET", headers={"User-Agent": "curl/8.16.0"})
     opener = urllib.request.build_opener(urllib.request.HTTPRedirectHandler())
     try:
         with opener.open(req, timeout=10) as resp:
@@ -36,7 +36,7 @@ def check_https(name: str, url: str) -> tuple[str, bool, str]:
 def check_node(node: str, meta: dict[str, Any], restricted_ports: list[tuple[str, int]]) -> tuple[str, bool, str]:
     ip = meta["public_ip"]
     port_checks = " ".join(
-        f"ss -tlnH '( sport = :{p} )' | awk '{{print $4}}' | grep -vE '^{meta['wg_ip'].replace('.', r'\\.')}:{p}$|^127\\.' && {{ echo 'EXPOSED_PORT:{s}:{p}'; exit 1; }} || true;"
+        f"ss -tlnH '( sport = :{p} )' | awk '{{print $4}}' | grep -vE '^{meta['wg_ip'].replace('.', r'\.')}:{p}$|^127\\.' && {{ echo 'EXPOSED_PORT:{s}:{p}'; exit 1; }} || true;"
         for s, p in restricted_ports
     )
     script = (
