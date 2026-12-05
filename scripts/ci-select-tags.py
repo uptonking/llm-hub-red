@@ -56,6 +56,7 @@ def select_tags(paths: list[str]) -> str:
         "scripts/init-secrets.py",
         "scripts/setup-deps.sh",
         "scripts/verify-cluster.py",
+        "scripts/ci-deploy.py",
         "scripts/ci-select-tags.py",
         "README.md",
         "AGENTS.md",

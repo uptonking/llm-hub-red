@@ -13,6 +13,6 @@ steps:
       - chmod 0755 .
       - export ANSIBLE_CONFIG="$PWD/ansible.cfg"
       - chmod +x scripts/tests/*.sh
-      - ./scripts/tests/check-code-size.sh
-      - ansible-playbook --syntax-check playbooks/bootstrap.yml playbooks/site.yml playbooks/recover.yml playbooks/clash-local.yml
-      - ./scripts/tests/run-all.sh --ci
+      - ./scripts/tests/check-code-size.sh </dev/null
+      - ansible-playbook --syntax-check playbooks/bootstrap.yml playbooks/site.yml playbooks/recover.yml playbooks/clash-local.yml </dev/null
+      - ./scripts/tests/run-all.sh --ci </dev/null

@@ -162,6 +162,7 @@ assert mod.select_tags(["roles/wireguard/tasks/main.yml", "roles/host_base/tasks
 assert mod.select_tags(["roles/woodpecker/tasks/main.yml"]) == "caddy_routes,woodpecker"
 assert mod.select_tags(["stacks/filer/compose.yml.j2"]) == "caddy_routes,filer"
 assert mod.select_tags(["scripts/verify-cluster.py"]) == "none"
+assert mod.select_tags(["scripts/ci-deploy.py"]) == "none"
 assert mod.select_tags([".woodpecker/deploy.yml"]) == "none"
 assert mod.select_tags(["scripts/sync-clash.py"]) == "none"
 assert mod.select_tags(["README.md"]) == "none"

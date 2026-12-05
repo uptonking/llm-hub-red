@@ -27,23 +27,6 @@ steps:
       - chmod 0755 .
       - export ANSIBLE_CONFIG="$PWD/ansible.cfg"
       - chmod +x scripts/tests/*.sh
-      - ./scripts/tests/check-code-size.sh
-      - ansible-playbook --syntax-check playbooks/site.yml
-      - |
-        SSH_LEADER="ssh -i /run/ci-secrets/deploy_id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=8 root@10.77.0.10"
-        LAST_OK_SHA="$($SSH_LEADER 'cat /opt/llm-hub-red/state/last-deployed-sha 2>/dev/null || true' | tr -d '[:space:]')"
-        if [ -n "${ANSIBLE_TAGS:-}" ]; then
-          TAGS="$ANSIBLE_TAGS"
-        elif [ "${CI_PIPELINE_EVENT:-}" = "manual" ] || [ -z "$LAST_OK_SHA" ]; then
-          TAGS="all"
-        else
-          TAGS="$(python3 scripts/ci-select-tags.py "$LAST_OK_SHA")"
-        fi
-        echo "Base SHA=${LAST_OK_SHA:-<initial>} -> Selected Ansible tags=$TAGS"
-        if [ "$TAGS" != "none" ]; then
-          ansible-playbook playbooks/site.yml -e ci_on_leader=true --tags "$TAGS"
-        else
-          echo "No deployable changes detected; skipping playbook run."
-        fi
-        HEAD_SHA="$(git rev-parse HEAD)"
-        $SSH_LEADER "printf '%s\n' '$HEAD_SHA' >/opt/llm-hub-red/state/last-deployed-sha && chmod 600 /opt/llm-hub-red/state/last-deployed-sha"
+      - ./scripts/tests/check-code-size.sh </dev/null
+      - ansible-playbook --syntax-check playbooks/site.yml </dev/null
+      - python3 scripts/ci-deploy.py </dev/null
