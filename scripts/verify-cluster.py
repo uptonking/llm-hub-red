@@ -74,7 +74,10 @@ def check_oidc_integrations(domain: str, services: dict[str, Any]) -> list[tuple
     filer_svc = services.get("filer", {})
     if filer_svc.get("enabled"):
         try:
-            code, hdrs, _ = _fetch_text(f"https://{filer_svc['subdomain']}.{domain}/", follow_redirects=False)
+            code, hdrs, _ = _fetch_text(
+                f"https://{filer_svc['subdomain']}.{domain}/api/auth/oidc/login",
+                follow_redirects=False,
+            )
             loc = hdrs.get("location", "")
             ok = 300 <= code < 400 and loc.startswith(f"{auther_base}/")
             results.append(("filer-oidc", ok, f"HTTP {code} location={loc[:80]}"))
