@@ -1,7 +1,7 @@
 cluster:
   name: llm-hub-red
-  domain: aichorage.dpdns.org
-  acme_email: admin@aichorage.dpdns.org
+  domain: szlottery.eu.org
+  acme_email: admin@szlottery.eu.org
   timezone: Asia/Shanghai
   leader_node: euleader
   wg_subnet: 10.77.0.0/24
@@ -195,17 +195,17 @@ services:
     state_paths:
       - data
     dkim_records:
-      - selector: "v1-rsa-20261204._domainkey"
+      - selector: "v1-rsa-20261205._domainkey"
         value: "\
-          v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\
-          5PoGmlwAuUAX1pYwTiDqiTlhN0prWb1Vl0tPOnzW+tySOceUjzjkvJrvi+Lz9\
-          zYlLv18jZ7FrNYmAMYGvPqse2NaGwFifGLUxYOf35S4Pu34+87/eZu99CrnHG\
-          2eXSipErrzBZu41sK8fvkphML4CVFICobe5MLZ6MorjiClle1bdPPLmjYcWlwi\
-          kDHmf/O1X1z/ceJ5nYbFTCw1bZ6RJ7toYdE2czRYXh37rLQyuYuWLjR5wARRtg\
-          UXcfWeVIJiaG9KA5HVTn6AeR1uIfIojimEVqhNLMKmrGE/pK50i3LVjMXiqNGH\
-          twcRVZOJpkQodmF2ZJtTZQYZX3xMRqTxTwIDAQAB"
-      - selector: "v1-ed25519-20261204._domainkey"
-        value: "v=DKIM1; k=ed25519; p=hi0pmogyYIiISR80Umxq+7s6e3Rb9Z1K0asTI6+pw7w="
+          v=DKIM1; k=rsa; h=sha256; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\
+          7aUFmgHQxkZnz7yHS0xNg1r07wxpfgufa5bb5klbZNsqDMOUrQENZmoezFIg\
+          RanaPZZYGp4+JZXRb2GZ5+ufnm+IJlqOAl594L2pBmwH+g9VgntU7zgdDhgK\
+          qaOyd550sxlBgx3rbTcH4IMGG48zVpAvpGLcKDF0UnhC9DGnuj2h9Rja0Gu1\
+          AwPox62QmyZsRmVJwhN9GdtqbwRgGkCeqc5huuMDTZVct9qKPa6jt3MXX9nD\
+          56CBDbxbfo9LbOH3QQ+AYQL+vG1jtCHGeajb1yrZJpwJlhoBwaiPOJvzxhs6\
+          M8DTGmlbisvwTZ3S7ZT2iirfmF2j6l6FYWzsn3RTPQIDAQAB"
+      - selector: "v1-ed25519-20261205._domainkey"
+        value: "v=DKIM1; k=ed25519; h=sha256; p=Cmx3r7ECyPgDYKLtJfCIxUWAVYh+cLo4lsBAtc1PcVQ="
   aichor:
     enabled: true
     node: euworker_4

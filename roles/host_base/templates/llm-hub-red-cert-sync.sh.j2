@@ -1,43 +1,49 @@
 #!/usr/bin/env bash
 set -euo pipefail
-shopt -s nullglob
 
 CERT_ROOT="/opt/llm-hub-red/stacks/caddy/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory"
 STATE_DIR="/opt/llm-hub-red/state"
 MAIL_CERTS="/opt/llm-hub-red/data/mail/config/certs"
 mkdir -p "$STATE_DIR"
 
-restart_hy2=0
-for crt in "$CERT_ROOT"/*/*.crt; do
-	dir="$(dirname "$crt")"
-	domain="$(basename "$dir")"
-	key="$dir/${domain}.key"
-	stamp="$STATE_DIR/cert-${domain}.sha256"
+{% if nodes[inventory_hostname].proxies.hy2 | default(false) %}
+PROXY_DOMAIN="{{ nodes[inventory_hostname].proxy_name }}.{{ cluster.domain }}"
+crt="$CERT_ROOT/$PROXY_DOMAIN/$PROXY_DOMAIN.crt"
+stamp="$STATE_DIR/cert-${PROXY_DOMAIN}.sha256"
+if [[ -r "$crt" ]]; then
 	hash="$(sha256sum "$crt" | awk '{print $1}')"
-
 	if [[ ! -r "$stamp" ]]; then
 		printf '%s\n' "$hash" >"$stamp"
 		chmod 600 "$stamp"
-		continue
+	elif [[ "$hash" != "$(cat "$stamp")" ]]; then
+		printf '%s\n' "$hash" >"$stamp"
+		chmod 600 "$stamp"
+		if [[ -n "$(docker ps -q -f name='^/llm-hub-red-proxy-hy2$')" ]]; then
+			docker restart llm-hub-red-proxy-hy2 >/dev/null
+		fi
 	fi
+fi
+{% endif %}
 
-	prev="$(cat "$stamp")"
-	[[ "$hash" != "$prev" ]] || continue
-
-	printf '%s\n' "$hash" >"$stamp"
-	chmod 600 "$stamp"
-	restart_hy2=1
-
-	if [[ "$domain" == mail.* && -r "$key" && -n "$(docker ps -q -f name='^/llm-hub-red-mail$')" ]]; then
+{% if services.mail.enabled and services.mail.node == inventory_hostname %}
+MAIL_DOMAIN="{{ services.mail.subdomain }}.{{ cluster.domain }}"
+mail_crt="$CERT_ROOT/$MAIL_DOMAIN/$MAIL_DOMAIN.crt"
+mail_key="$CERT_ROOT/$MAIL_DOMAIN/$MAIL_DOMAIN.key"
+if [[ -r "$mail_crt" && -r "$mail_key" ]]; then
+	src_hash="$(sha256sum "$mail_crt" | awk '{print $1}')"
+	cur_hash=""
+	if [[ -r "$MAIL_CERTS/tls.crt" ]]; then
+		cur_hash="$(sha256sum "$MAIL_CERTS/tls.crt" | awk '{print $1}')"
+	fi
+	if [[ "$src_hash" != "$cur_hash" ]]; then
 		mkdir -p "$MAIL_CERTS"
-		cp -f "$crt" "$MAIL_CERTS/tls.crt"
-		cp -f "$key" "$MAIL_CERTS/tls.key"
+		cp -f "$mail_crt" "$MAIL_CERTS/tls.crt"
+		cp -f "$mail_key" "$MAIL_CERTS/tls.key"
 		chown 2000:2000 "$MAIL_CERTS/tls.crt" "$MAIL_CERTS/tls.key"
 		chmod 600 "$MAIL_CERTS/tls.crt" "$MAIL_CERTS/tls.key"
-		docker restart llm-hub-red-mail >/dev/null
+		if [[ -n "$(docker ps -q -f name='^/llm-hub-red-mail$')" ]]; then
+			docker restart llm-hub-red-mail >/dev/null
+		fi
 	fi
-done
-
-if ((restart_hy2 == 1)) && [[ -n "$(docker ps -q -f name='^/llm-hub-red-proxy-hy2$')" ]]; then
-	docker restart llm-hub-red-proxy-hy2 >/dev/null
 fi
+{% endif %}

@@ -50,8 +50,8 @@ ensure_allow_net() {
 
 	if curl -fsS http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then
 		AUTH_HEADER="Basic $(printf 'admin:%s' "$MAILER_ADMIN_PASSWORD" | base64 | tr -d '\n')"
-		RESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Domain/query",{"accountId":"d333333"},"0"]]}')
-		if ! printf '%s' "$RESP" | grep -q '"ids":\["[^"]'; then
+		RESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Domain/get",{"accountId":"d333333"},"0"]]}')
+		if ! printf '%s' "$RESP" | grep -q "\"name\":\"${MAILER_DOMAIN}\""; then
 			jmap_call "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:stalwart:jmap\"],\"methodCalls\":[[\"x:Domain/set\",{\"accountId\":\"d333333\",\"create\":{\"d1\":{\"name\":\"${MAILER_DOMAIN}\",\"isEnabled\":true}}},\"0\"]]}" >/dev/null
 		fi
 		if [ -f /etc/stalwart/certs/tls.crt ] && [ -f /etc/stalwart/certs/tls.key ]; then

@@ -1,6 +1,6 @@
 # llm-hub-red
 
-Ansible + `uv` + SOPS/`age` + WireGuard + Docker Compose v2 + Woodpecker CI/CD infrastructure for the 5-node `llm-hub-red` cluster (`aichorage.dpdns.org`).
+Ansible + `uv` + SOPS/`age` + WireGuard + Docker Compose v2 + Woodpecker CI/CD infrastructure for the 5-node `llm-hub-red` cluster (`szlottery.eu.org`).
 
 ## Cluster Topology & Service Map
 
@@ -59,4 +59,4 @@ make verify                     # Verify live HTTPS endpoints, WireGuard, firewa
 ## Woodpecker CI/CD & Image Builds
 
 - `.github/workflows/aichor-image.yml` and `.github/workflows/runner-image.yml` publish digest-pinnable multi-tool container images (`llm-hub-red-aichor` and `llm-hub-red-runner`) to GHCR.
-- Woodpecker CI (`https://ci.aichorage.dpdns.org`) runs on `euleader`, decodes SOPS/`age` inside the runner, maps `git diff` paths via `scripts/ci-select-tags.py`, and deploys changed roles/services over WireGuard.
+- Woodpecker CI (`https://ci.szlottery.eu.org`) runs on `euleader`, decodes SOPS/`age` inside the runner, maps `git diff` paths via `scripts/ci-select-tags.py`, and deploys changed roles/services over WireGuard.

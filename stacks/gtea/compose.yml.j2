@@ -19,6 +19,9 @@ services:
       SSH_DOMAIN: {{ services.gtea.subdomain }}.{{ cluster.domain }}
       HTTP_PORT: "3000"
       ROOT_URL: https://{{ services.gtea.subdomain }}.{{ cluster.domain }}/
+      GITEA__server__DOMAIN: {{ services.gtea.subdomain }}.{{ cluster.domain }}
+      GITEA__server__SSH_DOMAIN: {{ services.gtea.subdomain }}.{{ cluster.domain }}
+      GITEA__server__ROOT_URL: https://{{ services.gtea.subdomain }}.{{ cluster.domain }}/
       DISABLE_SSH: "true"
       LFS_START_SERVER: "false"
       DB_TYPE: sqlite3

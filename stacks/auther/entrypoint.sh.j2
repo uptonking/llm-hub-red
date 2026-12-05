@@ -18,6 +18,22 @@ if [ ! -s /config/users_database.yml ]; then
 		printf '      - admins\n'
 	} >/config/users_database.yml.tmp
 	mv /config/users_database.yml.tmp /config/users_database.yml
+else
+	if awk -v target_email='{{ cluster.acme_email }}' '
+		/^  admin:$/ { in_admin=1 }
+		in_admin && /^  [a-zA-Z0-9_-]+:$/ && !/^  admin:$/ { in_admin=0 }
+		in_admin && /^    email: / && $0 != "    email: " target_email {
+			print "    email: " target_email
+			changed=1
+			next
+		}
+		{ print }
+		END { exit (changed ? 0 : 1) }
+	' /config/users_database.yml >/config/users_database.yml.tmp; then
+		mv /config/users_database.yml.tmp /config/users_database.yml
+	else
+		rm -f /config/users_database.yml.tmp
+	fi
 fi
 
 if [ ! -s /config/oidc-rsa-private.pem ]; then

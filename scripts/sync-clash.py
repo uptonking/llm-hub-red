@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -221,6 +222,8 @@ def update_clash_yaml(
     data.setdefault("dns", {})["ipv6"] = False
 
     hosts = data.setdefault("hosts", {})
+    for key in [k for k in list(hosts.keys()) if re.match(r"^euverge\d+\.", str(k)) and k not in hosts_map]:
+        del hosts[key]
     for fqdn, ip in hosts_map.items():
         hosts[fqdn] = ip
 
@@ -271,7 +274,15 @@ def update_clash_yaml(
                     plist.append(pname)
         g["proxies"] = inline_seq(plist)
 
-    rules = list(data.get("rules", []))
+    rules = [
+        r
+        for r in data.get("rules", [])
+        if not (
+            isinstance(r, str)
+            and re.match(r"^DOMAIN,euverge\d+\.[^,]+,DIRECT$", r)
+            and r.split(",")[1] not in direct_domains
+        )
+    ]
     for fqdn in reversed(direct_domains):
         rule = f"DOMAIN,{fqdn},DIRECT"
         if rule not in rules:

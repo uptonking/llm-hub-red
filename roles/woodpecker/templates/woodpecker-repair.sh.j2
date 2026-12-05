@@ -5,7 +5,7 @@ DB="/opt/llm-hub-red/data/woodpecker/woodpecker.sqlite"
 HOST="https://{{ services.woodpecker.subdomain }}.{{ cluster.domain }}"
 [[ -f "$DB" ]] || exit 0
 
-row="$(sqlite3 -separator '|' "$DB" 'select id,hash from users where admin = 1 and hash <> "" order by id limit 1;' 2>/dev/null || true)"
+row="$(sqlite3 -cmd '.timeout 5000' -separator '|' "$DB" 'select id,hash from users where admin = 1 and hash <> "" order by id limit 1;' 2>/dev/null || true)"
 [[ -n "$row" ]] || exit 0
 user_id="${row%%|*}"
 user_hash="${row#*|}"

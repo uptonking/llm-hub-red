@@ -77,7 +77,7 @@ for tmpl_path in ("roles/caddy/templates/Caddyfile.leader.j2", "roles/caddy/temp
         cloudflare_ipv4_ranges=cf["cloudflare_ipv4_ranges"],
         cloudflare_ipv6_ranges=cf["cloudflare_ipv6_ranges"],
     )
-    assert "aichorage.dpdns.org" not in rendered, f"Hardcoded domain leaked in {tmpl_path}"
+    assert cfg["cluster"]["domain"] not in rendered, f"Hardcoded domain leaked in {tmpl_path}"
     assert "swap-test.example.org" in rendered, f"Swapped domain missing in {tmpl_path}"
     assert "protocols h1 h2" in rendered, f"Caddy HTTP/3 guard missing in {tmpl_path}"
 
