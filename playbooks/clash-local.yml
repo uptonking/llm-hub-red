@@ -8,8 +8,8 @@
     - name: Verify all 10 live proxies and update {{ clash_config_path }}
       ansible.builtin.command:
         cmd: "{{ ansible_playbook_python }} {{ playbook_dir }}/../scripts/sync-clash.py --config {{ clash_config_path }}"
-        stdin: "{{ {'cluster': cluster, 'nodes': nodes, 'proxy_secrets': proxy_secrets} | to_json }}"
-      no_log: false
+        stdin: "{{ {'cluster': cluster, 'nodes': nodes, 'node_endpoints': node_endpoints, 'proxy_secrets': proxy_secrets} | to_json }}"
+      no_log: true
       register: clash_res
       changed_when: "'UPDATED' in clash_res.stdout"
 

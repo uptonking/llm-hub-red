@@ -2,21 +2,21 @@
 - name: Render host firewall policy file
   ansible.builtin.template:
     src: firewall-policy.env.j2
-    dest: /etc/llm-hub-red-firewall.env
+    dest: "/etc/{{ cluster.name }}-firewall.env"
     mode: "0600"
   notify: Apply firewall
 
 - name: Install firewall reconciliation script
-  ansible.builtin.copy:
-    src: llm-hub-red-firewall.sh
-    dest: /usr/local/sbin/llm-hub-red-firewall
+  ansible.builtin.template:
+    src: firewall.sh.j2
+    dest: "/usr/local/sbin/{{ cluster.name }}-firewall"
     mode: "0700"
   notify: Apply firewall
 
-- name: Install llm-hub-red-firewall systemd unit
-  ansible.builtin.copy:
-    src: llm-hub-red-firewall.service
-    dest: /etc/systemd/system/llm-hub-red-firewall.service
+- name: Install firewall systemd unit
+  ansible.builtin.template:
+    src: firewall.service.j2
+    dest: "/etc/systemd/system/{{ cluster.name }}-firewall.service"
     mode: "0644"
   notify:
     - Reload systemd firewall
@@ -27,13 +27,13 @@
 
 - name: Enable firewall service
   ansible.builtin.systemd:
-    name: llm-hub-red-firewall.service
+    name: "{{ cluster.name }}-firewall.service"
     enabled: true
     state: started
     daemon_reload: true
 
 - name: Enable boot recovery service
   ansible.builtin.systemd:
-    name: llm-hub-red-recover.service
+    name: "{{ cluster.name }}-recover.service"
     enabled: true
     daemon_reload: true

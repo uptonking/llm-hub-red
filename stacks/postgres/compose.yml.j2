@@ -10,7 +10,7 @@ services:
     cpus: "{{ services.postgres.cpus }}"
     pids_limit: {{ services.postgres.pids_limit }}
     ports:
-      - "{{ nodes[services.postgres.node].wg_ip }}:{{ services.postgres.port }}:5432/tcp"
+      - "{{ node_endpoints[services.postgres.node].wg_ip }}:{{ services.postgres.port }}:5432/tcp"
     environment:
       TZ: {{ cluster.timezone }}
       POSTGRES_USER: postgres

@@ -6,30 +6,16 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
-import yaml
-
-ROOT = Path(__file__).resolve().parent.parent
-CLUSTER_FILE = ROOT / "inventory/group_vars/all/cluster.yml"
-STATE_PATH = "/opt/llm-hub-red/state/last-deployed-sha"
+from sops_io import ROOT, SECRETS_FILE, load_cluster_and_endpoints, load_sops_or_empty
 
 
 def ssh_leader(leader_wg_ip: str, key_file: str, remote_cmd: str, check: bool = True) -> str:
     res = subprocess.run(
         [
-            "ssh",
-            "-n",
-            "-i",
-            key_file,
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=no",
-            "-o",
-            "ConnectTimeout=8",
-            f"root@{leader_wg_ip}",
-            remote_cmd,
+            "ssh", "-n", "-i", key_file, "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=8",
+            f"root@{leader_wg_ip}", remote_cmd,
         ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -55,19 +41,43 @@ def select_tags(last_ok_sha: str) -> str:
     return res.stdout.strip() or "all"
 
 
+def maybe_sync_cloudflare(last_ok_sha: str) -> None:
+    if not last_ok_sha:
+        return
+    diff = subprocess.run(
+        ["git", "diff", "--name-only", last_ok_sha, "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+    changed = diff.stdout.splitlines()
+    if not any(p.startswith(("inventory/group_vars/all/cluster.yml", "inventory/group_vars/all/nodes.sops.yml")) for p in changed):
+        return
+    token = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+    if not token and SECRETS_FILE.exists():
+        token = (load_sops_or_empty(SECRETS_FILE).get("cloudflare") or {}).get("api_token", "")
+    if token and token != "PENDING_SET_VIA_SOPS":
+        subprocess.run(
+            [sys.executable, str(ROOT / "scripts/sync-cloudflare.py"), "dns", "--prune"],
+            stdin=subprocess.DEVNULL,
+            check=True,
+        )
+
+
 def main() -> int:
     os.chdir(ROOT)
     os.environ["ANSIBLE_CONFIG"] = str(ROOT / "ansible.cfg")
 
-    cfg = yaml.safe_load(CLUSTER_FILE.read_text())
+    cfg, endpoints = load_cluster_and_endpoints()
+    cname = cfg["cluster"]["name"]
+    state_path = f"/opt/{cname}/state/last-deployed-sha"
     leader_name = cfg["cluster"]["leader_node"]
-    leader_wg_ip = cfg["nodes"][leader_name]["wg_ip"]
+    leader_wg_ip = endpoints[leader_name]["wg_ip"]
     key_file = os.environ.get("ANSIBLE_PRIVATE_KEY_FILE", "/run/ci-secrets/deploy_id_ed25519")
 
-    last_ok_sha = ssh_leader(leader_wg_ip, key_file, f"cat {STATE_PATH} 2>/dev/null || true", check=False)
+    last_ok_sha = ssh_leader(leader_wg_ip, key_file, f"cat {state_path} 2>/dev/null || true", check=False)
     if last_ok_sha and not re.fullmatch(r"[0-9a-f]{40}", last_ok_sha):
         last_ok_sha = ""
 
+    maybe_sync_cloudflare(last_ok_sha)
     tags = select_tags(last_ok_sha)
     print(f"Base SHA={last_ok_sha or 'initial'} -> Selected Ansible tags={tags}", flush=True)
 
@@ -80,20 +90,11 @@ def main() -> int:
     else:
         print("No deployable changes detected; skipping playbook run.", flush=True)
 
-    head_sha = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"],
-        stdin=subprocess.DEVNULL,
-        text=True,
-    ).strip()
+    head_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], stdin=subprocess.DEVNULL, text=True).strip()
     if not re.fullmatch(r"[0-9a-f]{40}", head_sha):
         raise SystemExit(f"Invalid HEAD SHA: {head_sha!r}")
 
-    ssh_leader(
-        leader_wg_ip,
-        key_file,
-        f"printf '%s\\n' '{head_sha}' >{STATE_PATH} && chmod 600 {STATE_PATH}",
-        check=True,
-    )
+    ssh_leader(leader_wg_ip, key_file, f"printf '%s\\n' '{head_sha}' >{state_path} && chmod 600 {state_path}", check=True)
     return 0
 
 

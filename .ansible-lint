@@ -2,7 +2,10 @@
 exclude_paths:
   - .venv/
   - .cache/
+  - .ansible/
+  - inventory/group_vars/all/nodes.sops.yml
   - inventory/group_vars/all/secrets.sops.yml
   - inventory/group_vars/all/proxies.sops.yml
   - inventory/group_vars/all/cloudflare.yml
+  - inventory/hosts.py
   - stacks/

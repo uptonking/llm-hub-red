@@ -19,7 +19,7 @@ services:
       - "0.0.0.0:443:443/tcp"
 {% endif %}
 {% if inventory_hostname != cluster.leader_node %}
-      - "{{ nodes[inventory_hostname].wg_ip }}:{{ cluster.worker_http_port }}:8080/tcp"
+      - "{{ node_endpoints[inventory_hostname].wg_ip }}:{{ cluster.worker_http_port }}:8080/tcp"
 {% endif %}
       - "127.0.0.1:{{ cluster.masquerade_http_port }}:8081/tcp"
     volumes:

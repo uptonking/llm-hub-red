@@ -10,7 +10,7 @@ steps:
     environment:
       ANSIBLE_FORCE_COLOR: "1"
     commands:
-      - chmod 0755 .
+      - chmod 0755 . inventory/hosts.py
       - export ANSIBLE_CONFIG="$PWD/ansible.cfg"
       - chmod +x scripts/tests/*.sh
       - ./scripts/tests/check-code-size.sh </dev/null

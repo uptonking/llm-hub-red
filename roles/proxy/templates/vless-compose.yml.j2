@@ -1,8 +1,9 @@
-name: llm-hub-red-proxy-vless
+name: {{ cluster.name }}-proxy-vless
 services:
   xray:
     image: {{ images.xray }}
-    container_name: llm-hub-red-proxy-vless
+    container_name: {{ cluster.name }}-proxy-vless
+    user: "{{ cluster.proxy_defaults.proxy_gid | default(65532) }}:{{ cluster.proxy_defaults.proxy_gid | default(65532) }}"
     restart: unless-stopped
     init: true
     stop_grace_period: 20s
@@ -11,7 +12,8 @@ services:
       - /tmp:size=16m,noexec,nosuid
       - /var/log/xray:size=8m,noexec,nosuid
     mem_limit: {{ '96m' if proxy_node.low_resource_profile | default(false) else '128m' }}
-    cpus: {{ '0.40' if proxy_node.low_resource_profile | default(false) else '0.60' }}
+    cpus: "0.95"
+    cpu_shares: 2048
     pids_limit: 64
     cap_drop:
       - ALL
@@ -21,14 +23,14 @@ services:
       - no-new-privileges:true
     network_mode: host
     environment:
-      GOMEMLIMIT: "{{ '72MiB' if proxy_node.low_resource_profile | default(false) else '96MiB' }}"
-      GOGC: "50"
+      GOMEMLIMIT: "{{ '76MiB' if proxy_node.low_resource_profile | default(false) else '100MiB' }}"
+      GOGC: "100"
     volumes:
       - ./config.json:/usr/local/etc/xray/config.json:ro
     command: ["run", "-c", "/usr/local/etc/xray/config.json"]
     healthcheck:
-      test: ["CMD", "/usr/local/bin/xray", "run", "-test", "-c", "/usr/local/etc/xray/config.json"]
-      interval: 30s
+      test: ["CMD", "/usr/local/bin/xray", "version"]
+      interval: 60s
       timeout: 5s
       retries: 3
       start_period: 10s

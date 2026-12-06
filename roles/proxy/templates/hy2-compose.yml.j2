@@ -1,16 +1,18 @@
-name: llm-hub-red-proxy-hy2
+name: {{ cluster.name }}-proxy-hy2
 services:
   hy2:
     image: {{ images.hysteria }}
-    container_name: llm-hub-red-proxy-hy2
+    container_name: {{ cluster.name }}-proxy-hy2
+    user: "0:{{ cluster.proxy_defaults.proxy_gid | default(65532) }}"
     restart: unless-stopped
     init: true
     stop_grace_period: 20s
     read_only: true
     tmpfs:
       - /tmp:size=16m,noexec,nosuid
-    mem_limit: {{ '128m' if proxy_node.low_resource_profile | default(false) else '256m' }}
-    cpus: {{ '0.50' if proxy_node.low_resource_profile | default(false) else '0.80' }}
+    mem_limit: {{ '144m' if proxy_node.low_resource_profile | default(false) else '224m' }}
+    cpus: "0.95"
+    cpu_shares: 2048
     pids_limit: 64
     cap_drop:
       - ALL
@@ -22,13 +24,13 @@ services:
     environment:
       HYSTERIA_DISABLE_UPDATE_CHECK: "true"
       HYSTERIA_LOG_LEVEL: warn
-      GOMAXPROCS: "{{ 1 if proxy_node.low_resource_profile | default(false) else 2 }}"
-      GOMEMLIMIT: "{{ '96MiB' if proxy_node.low_resource_profile | default(false) else '192MiB' }}"
-      GOGC: "50"
+      GOMEMLIMIT: "{{ '112MiB' if proxy_node.low_resource_profile | default(false) else '180MiB' }}"
+      GOGC: "100"
       QUIC_GO_DISABLE_GSO: "true"
+      QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING: "true"
     volumes:
       - ./config.yaml:/etc/hysteria/config.yaml:ro
-      - /opt/llm-hub-red/stacks/caddy/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/{{ proxy_fqdn }}:/etc/hysteria/certs:ro
+      - /opt/{{ cluster.name }}/stacks/caddy/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/{{ proxy_fqdn }}:/etc/hysteria/certs:ro
     command: ["server", "-c", "/etc/hysteria/config.yaml"]
     healthcheck:
       test: ["CMD-SHELL", "pgrep -x hysteria >/dev/null && awk '$$2 ~ /:{{ '%04X' % (cluster.proxy_defaults.hy2_port | int) }}$$/ {ok=1} END {exit !ok}' /proc/net/udp /proc/net/udp6"]

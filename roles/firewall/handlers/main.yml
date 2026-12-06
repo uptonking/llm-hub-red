@@ -4,5 +4,5 @@
     daemon_reload: true
 
 - name: Apply firewall
-  ansible.builtin.command: /usr/local/sbin/llm-hub-red-firewall
+  ansible.builtin.command: "/usr/local/sbin/{{ cluster.name }}-firewall"
   changed_when: true

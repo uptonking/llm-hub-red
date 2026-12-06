@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-POLICY_FILE="/etc/llm-hub-red-firewall.env"
+POLICY_FILE="/etc/{{ cluster.name }}-firewall.env"
 # shellcheck source=/dev/null
 source "$POLICY_FILE"
 
@@ -18,7 +18,7 @@ if command -v ethtool >/dev/null 2>&1; then
 	ethtool -K "$PUB_IF" tx-udp-segmentation off >/dev/null 2>&1 || true
 fi
 
-UFW_STAMP="/opt/llm-hub-red/state/firewall-policy.sha256"
+UFW_STAMP="/opt/${CLUSTER_NAME}/state/firewall-policy.sha256"
 POLICY_HASH="$(sha256sum "$POLICY_FILE" "$0" | sha256sum | awk '{print $1}')"
 UFW_CURRENT_HASH=""
 [[ -r "$UFW_STAMP" ]] && UFW_CURRENT_HASH="$(cat "$UFW_STAMP")"
@@ -28,7 +28,8 @@ if [[ "$POLICY_HASH" != "$UFW_CURRENT_HASH" ]] || ! ufw status | grep -q '^Statu
 	ufw default deny incoming >/dev/null
 	ufw default allow outgoing >/dev/null
 	ufw allow 22/tcp comment 'SSH' >/dev/null
-	ufw allow in on wg0 comment 'WireGuard mesh' >/dev/null
+	ufw allow in on "$WG_IF" comment 'WireGuard mesh in' >/dev/null
+	ufw allow out on "$WG_IF" comment 'WireGuard mesh out' >/dev/null
 	ufw allow "${WG_PORT}/udp" comment 'WireGuard UDP' >/dev/null
 	ufw allow 80/tcp comment 'ACME HTTP-01' >/dev/null
 
@@ -69,14 +70,44 @@ if [[ "$POLICY_HASH" != "$UFW_CURRENT_HASH" ]] || ! ufw status | grep -q '^Statu
 fi
 
 # Hysteria2 UDP port hopping -> single :443 UDP socket
-while iptables -t nat -S PREROUTING | grep -q 'llm-hub-red-hy2-hop'; do
-	rule="$(iptables -t nat -S PREROUTING | grep 'llm-hub-red-hy2-hop' | head -n1 | sed 's/^-A /-D /')"
+HY2_COMMENT="${CLUSTER_NAME}-hy2-hop"
+while iptables -t nat -S PREROUTING | grep -q "$HY2_COMMENT"; do
+	rule="$(iptables -t nat -S PREROUTING | grep "$HY2_COMMENT" | head -n1 | sed 's/^-A /-D /')"
 	# shellcheck disable=SC2086
 	iptables -t nat $rule || break
 done
 if [[ -n "$HY2_PORT" && -n "$HY2_HOP_RANGE" ]]; then
-	iptables -t nat -I PREROUTING 1 -i "$PUB_IF" -p udp --dport "$HY2_HOP_RANGE" \
-		-m comment --comment llm-hub-red-hy2-hop -j REDIRECT --to-ports "$HY2_PORT"
+	iptables -t nat -I PREROUTING 1 -i "$PUB_IF" -m addrtype --dst-type LOCAL -p udp --dport "$HY2_HOP_RANGE" \
+		-m comment --comment "$HY2_COMMENT" -j REDIRECT --to-ports "$HY2_PORT"
+fi
+
+# Kernel-level isolation: prevent proxy containers (PROXY_GID) from initiating connections to wg0 or local host services
+reconcile_proxy_isolation() {
+	local ipt="$1" loop_net="$2" extra_match="$3"
+	command -v "$ipt" >/dev/null 2>&1 || return 0
+	local spec_wg="-o $WG_IF -m owner --gid-owner $PROXY_GID -j REJECT"
+	local spec_lo="-d $loop_net -p tcp ${extra_match:+$extra_match }-m conntrack --ctstate NEW -m owner --gid-owner $PROXY_GID -j REJECT"
+	# shellcheck disable=SC2086
+	if "$ipt" -C OUTPUT $spec_wg 2>/dev/null && "$ipt" -C OUTPUT $spec_lo 2>/dev/null; then
+		local cnt
+		cnt="$("$ipt" -S OUTPUT 2>/dev/null | grep -c -- "--gid-owner ${PROXY_GID}" || true)"
+		[[ "$cnt" -eq 2 ]] && return 0
+	fi
+	while "$ipt" -S OUTPUT 2>/dev/null | grep -q -- "--gid-owner ${PROXY_GID}"; do
+		local rule
+		rule="$("$ipt" -S OUTPUT | grep -- "--gid-owner ${PROXY_GID}" | head -n1 | sed 's/^-A /-D /')"
+		# shellcheck disable=SC2086
+		"$ipt" $rule || break
+	done
+	# shellcheck disable=SC2086
+	"$ipt" -I OUTPUT 1 $spec_lo
+	# shellcheck disable=SC2086
+	"$ipt" -I OUTPUT 1 $spec_wg
+}
+
+if [[ -n "${PROXY_GID:-}" ]]; then
+	reconcile_proxy_isolation iptables 127.0.0.0/8 "! --dport ${MASQ_PORT:-8081}"
+	reconcile_proxy_isolation ip6tables ::1/128 ""
 fi
 
 enforce_docker_user() {
@@ -90,7 +121,8 @@ enforce_docker_user() {
 	"$ipt" -N "$chain" 2>/dev/null || true
 	"$ipt" -F "$chain"
 	"$ipt" -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-	"$ipt" -A "$chain" -i wg0 -j RETURN
+	"$ipt" -A "$chain" -i "$WG_IF" -j RETURN
+	"$ipt" -A "$chain" -o "$WG_IF" -j RETURN
 	"$ipt" -A "$chain" -i "$pub_if" -p tcp --dport 80 -j RETURN
 
 	if [[ "$IS_LEADER" == "true" ]]; then
@@ -116,8 +148,8 @@ enforce_docker_user() {
 	"$ipt" -I DOCKER-USER 1 -j "$chain"
 }
 
-# DOCKER-USER enforcement (Docker DNAT bypasses UFW INPUT)
-enforce_docker_user iptables "$PUB_IF" "LLM_HUB_RED_EDGE" "$CF_IPV4_CIDRS"
+enforce_docker_user iptables "$PUB_IF" "${CHAIN_PREFIX}_EDGE" "$CF_IPV4_CIDRS"
 PUB_IF6="$(ip -o -6 route show to default 2>/dev/null | awk '{print $5; exit}')"
-[[ -n "$PUB_IF6" ]] || PUB_IF6="$PUB_IF"
-enforce_docker_user ip6tables "$PUB_IF6" "LLM_HUB_RED_EDGE6" "$CF_IPV6_CIDRS"
+if [[ -n "$PUB_IF6" ]]; then
+	enforce_docker_user ip6tables "$PUB_IF6" "${CHAIN_PREFIX}_EDGE6" "$CF_IPV6_CIDRS"
+fi

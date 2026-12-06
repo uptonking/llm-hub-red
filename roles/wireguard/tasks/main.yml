@@ -16,7 +16,7 @@
   ansible.builtin.meta: flush_handlers
 
 - name: Verify WireGuard mesh ping to all peers
-  ansible.builtin.command: "ping -c 1 -W 2 -M do -s 1252 {{ item.value.wg_ip }}"
+  ansible.builtin.command: "ping -c 1 -W 2 -M do -s 1252 {{ node_endpoints[item.key].wg_ip }}"
   loop: "{{ nodes | dict2items }}"
   when: item.key != inventory_hostname
   register: wireguard_ping_res

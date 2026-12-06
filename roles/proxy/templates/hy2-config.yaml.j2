@@ -11,13 +11,13 @@ obfs:
     password: {{ proxy_sec.hy2_obfs_password }}
 congestion:
   type: bbr
-  bbrProfile: conservative
+  bbrProfile: standard
 ignoreClientBandwidth: true
 quic:
-  initStreamReceiveWindow: {{ 4194304 if proxy_node.low_resource_profile | default(false) else 8388608 }}
-  maxStreamReceiveWindow: {{ 4194304 if proxy_node.low_resource_profile | default(false) else 8388608 }}
-  initConnReceiveWindow: {{ 10485760 if proxy_node.low_resource_profile | default(false) else 20971520 }}
-  maxConnReceiveWindow: {{ 10485760 if proxy_node.low_resource_profile | default(false) else 20971520 }}
+  initStreamReceiveWindow: {{ 8388608 if proxy_node.low_resource_profile | default(false) else 16777216 }}
+  maxStreamReceiveWindow: {{ 8388608 if proxy_node.low_resource_profile | default(false) else 16777216 }}
+  initConnReceiveWindow: {{ 20971520 if proxy_node.low_resource_profile | default(false) else 41943040 }}
+  maxConnReceiveWindow: {{ 20971520 if proxy_node.low_resource_profile | default(false) else 41943040 }}
   maxIdleTimeout: 120s
   disablePathMTUDiscovery: true
 resolver:
@@ -46,4 +46,4 @@ outbounds:
     type: direct
     direct:
       mode: 4
-      fastOpen: false
+      fastOpen: true

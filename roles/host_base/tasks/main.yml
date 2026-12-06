@@ -89,6 +89,22 @@
       RuntimeMaxUse=32M
   notify: Restart systemd-journald
 
+- name: Ensure docker.service.d drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    mode: "0755"
+
+- name: Order Docker daemon startup after WireGuard
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/wireguard.conf
+    mode: "0644"
+    content: |
+      [Unit]
+      After=wg-quick@wg0.service
+      Wants=wg-quick@wg0.service
+  notify: Reload systemd
+
 - name: Configure Docker daemon log rotation
   ansible.builtin.template:
     src: daemon.json.j2
@@ -119,7 +135,7 @@
   ansible.posix.authorized_key:
     user: root
     key: "{{ deploy_ssh.public_key }}"
-    key_options: 'from="{{ nodes[cluster.leader_node].wg_ip }},172.16.0.0/12",restrict,pty'
+    key_options: 'from="{{ cluster.wg_subnet }},172.16.0.0/12",restrict,pty'
     state: present
 
 - name: Install local boot recovery and cert sync scripts

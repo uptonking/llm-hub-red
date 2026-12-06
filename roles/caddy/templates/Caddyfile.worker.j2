@@ -9,7 +9,7 @@
 	}
 	servers {
 		protocols h1 h2
-		trusted_proxies static {{ nodes[cluster.leader_node].wg_ip }}/32
+		trusted_proxies static {{ node_endpoints[cluster.leader_node].wg_ip }}/32
 		trusted_proxies_strict
 		client_ip_headers CF-Connecting-IP X-Forwarded-For
 	}

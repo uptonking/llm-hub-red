@@ -1,42 +1,47 @@
 #!/usr/bin/env python3
-"""Live-probe all euverge* proxies via Mihomo and update Clash Verge YAML."""
+"""Build cluster proxies, refresh cross-cluster relays, and update Clash Verge YAML non-destructively."""
 from __future__ import annotations
 
 import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
-import time
-import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedSeq
+try:
+    from ruamel.yaml import YAML as _RuamelYAML
+    from ruamel.yaml.comments import CommentedSeq as _CommentedSeq
+except ImportError:  # pragma: no cover - fallback for py3-yaml-only CI containers
+    _RuamelYAML = None
+    _CommentedSeq = None
+    import yaml as _pyyaml
 
-MIHOMO_CANDIDATES = [
-    "/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo",
-    shutil.which("mihomo") or "",
-    shutil.which("verge-mihomo") or "",
-]
+from clash_probe import benchmark_proxies_live, find_mihomo, probe_proxies_live, verify_egress_live
+from sops_io import load_cluster_and_endpoints
+
+ROOT = Path(__file__).resolve().parent.parent
+SURGE_ROOT = ROOT.parent / "surge"
 
 
-def find_mihomo() -> str:
-    for candidate in MIHOMO_CANDIDATES:
-        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
-            return candidate
-    raise SystemExit("Unable to locate verge-mihomo or mihomo binary")
+def inline_seq(items: list[Any]) -> Any:
+    if _CommentedSeq is None:
+        return list(items)
+    seq = _CommentedSeq(items)
+    seq.fa.set_flow_style()
+    return seq
 
 
 def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[dict[str, Any]], list[str]]:
     cluster = payload["cluster"]
     nodes = payload["nodes"]
+    endpoints = payload["node_endpoints"]
     psec = payload["proxy_secrets"]
     domain = cluster["domain"]
     pdef = cluster["proxy_defaults"]
@@ -49,259 +54,295 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
         pname = node["proxy_name"]
         fqdn = f"{pname}.{domain}"
         sec = psec[nname]
-        hosts_map[fqdn] = node["public_ip"]
+        hosts_map[fqdn] = endpoints[nname]["public_ip"]
         direct_domains.append(fqdn)
 
         if node["proxies"].get("vless"):
-            p = {
-                "name": pname,
-                "type": "vless",
-                "server": fqdn,
-                "port": int(pdef["vless_port"]),
-                "uuid": sec["vless_uuid"],
-                "network": "tcp",
-                "udp": True,
-                "packet-encoding": "xudp",
-                "tls": True,
-                "servername": pdef["reality_servername"],
-                "flow": "xtls-rprx-vision",
-                "client-fingerprint": "chrome",
-                "reality-opts": {
-                    "public-key": sec["reality_public_key"],
-                    "short-id": sec["reality_short_id"],
-                },
-                "ip-version": "ipv4",
-                "tfo": False,
-            }
-            proxies.append(p)
+            proxies.append(
+                {
+                    "name": pname,
+                    "type": "vless",
+                    "server": fqdn,
+                    "port": int(node.get("vless_port", pdef["vless_port"])),
+                    "uuid": sec["vless_uuid"],
+                    "network": "tcp",
+                    "udp": True,
+                    "packet-encoding": "xudp",
+                    "tls": True,
+                    "servername": pdef["reality_servername"],
+                    "flow": "xtls-rprx-vision",
+                    "client-fingerprint": "chrome",
+                    "reality-opts": {"public-key": sec["reality_public_key"], "short-id": sec["reality_short_id"]},
+                    "ip-version": "ipv4",
+                    "tfo": False,
+                }
+            )
 
         if node["proxies"].get("hy2"):
             hop_range = node.get("hy2_hop_range", pdef["hy2_hop_range"])
             hy2_port = int(pdef["hy2_port"])
-            p = {
-                "name": f"{pname}-hy2",
-                "type": "hysteria2",
-                "server": fqdn,
-                "port": hy2_port,
-                "ports": f"{hy2_port},{hop_range}",
-                "hop-interval": 120,
-                "password": sec["hy2_password"],
-                "obfs": "salamander",
-                "obfs-password": sec["hy2_obfs_password"],
-                "alpn": inline_seq(["h3"]),
-                "skip-cert-verify": False,
-                "udp-mtu": 1200,
-                "udp": True,
-                "ip-version": "ipv4",
-                "sni": fqdn,
-            }
-            proxies.append(p)
+            proxies.append(
+                {
+                    "name": f"{pname}-hy2",
+                    "type": "hysteria2",
+                    "server": fqdn,
+                    "port": hy2_port,
+                    "ports": f"{hy2_port},{hop_range}",
+                    "hop-interval": int(pdef.get("hy2_hop_interval", 45)),
+                    "password": sec["hy2_password"],
+                    "obfs": "salamander",
+                    "obfs-password": sec["hy2_obfs_password"],
+                    "alpn": inline_seq(["h3"]),
+                    "skip-cert-verify": False,
+                    "udp": True,
+                    "ip-version": "ipv4",
+                    "sni": fqdn,
+                }
+            )
 
     return hosts_map, proxies, direct_domains
 
 
-def detect_physical_interface() -> str | None:
-    if sys.platform != "darwin":
-        return None
-    try:
-        out = subprocess.check_output(["route", "-n", "get", "default"], text=True, timeout=3)
-    except Exception:
-        return None
-    for line in out.splitlines():
-        if "interface:" in line:
-            iface = line.split("interface:", 1)[1].strip()
-            if iface and not iface.startswith("utun"):
-                return iface
-    return None
+def build_priority_names(
+    payload: dict[str, Any], proxies: list[dict[str, Any]], locally_reachable: set[str] | None = None
+) -> list[str]:
+    nodes = payload["nodes"]
+    prio_by_pname = {
+        node["proxy_name"]: (int(node.get("clash_priority", 10)), idx)
+        for idx, node in enumerate(nodes.values())
+    }
+
+    def sort_key(proxy: dict[str, Any]) -> tuple[int, int, int, int]:
+        name = str(proxy["name"])
+        is_hy2 = name.endswith("-hy2")
+        base = name[:-4] if is_hy2 else name
+        prio, node_idx = prio_by_pname.get(base, (10, 999))
+        reach_rank = 0 if (not locally_reachable or name in locally_reachable) else 1
+        return (reach_rank, prio, 0 if is_hy2 else 1, node_idx)
+
+    return [str(p["name"]) for p in sorted(proxies, key=sort_key)]
 
 
-def probe_proxies_live(mihomo_bin: str, hosts_map: dict[str, str], proxies: list[dict[str, Any]]) -> None:
-    phys_if = detect_physical_interface()
-    probe_proxies = []
-    for p in proxies:
-        cp = dict(p)
-        if phys_if:
-            cp["interface-name"] = phys_if
-        probe_proxies.append(cp)
-
-    with tempfile.TemporaryDirectory(prefix="mihomo-probe-") as tmpdir:
-        tmp = Path(tmpdir)
-        cfg = {
-            "mixed-port": 17895,
-            "ipv6": False,
-            "mode": "rule",
-            "log-level": "warning",
-            "external-controller": "127.0.0.1:19095",
-            "hosts": hosts_map,
-            "dns": {
-                "enable": True,
-                "ipv6": False,
-                "use-hosts": True,
-                "nameserver": ["119.29.29.29", "223.5.5.5"],
-            },
-            "proxies": probe_proxies,
-            "proxy-groups": [
-                {"name": "TEST", "type": "select", "proxies": [p["name"] for p in probe_proxies]}
-            ],
-            "rules": ["MATCH,TEST"],
-        }
-        cfg_file = tmp / "config.yaml"
-        yaml = YAML()
-        with cfg_file.open("w") as f:
-            yaml.dump(cfg, f)
-
-        proc = subprocess.Popen(
-            [mihomo_bin, "-d", str(tmp), "-f", str(cfg_file)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            for _ in range(30):
-                try:
-                    urllib.request.urlopen("http://127.0.0.1:19095/version", timeout=1).read()
-                    break
-                except Exception:
-                    time.sleep(0.3)
-            else:
-                out = proc.stdout.read() if proc.stdout else ""
-                raise RuntimeError(f"Mihomo controller failed to start: {out}")
-
-            if phys_if:
-                print(f"Direct ISP probe interface: {phys_if}")
-            failures = []
-            for p in probe_proxies:
-                name = p["name"]
-                url = (
-                    "http://127.0.0.1:19095/proxies/"
-                    + urllib.parse.quote(name, safe="")
-                    + "/delay?url="
-                    + urllib.parse.quote("http://cp.cloudflare.com/generate_204", safe="")
-                    + "&timeout=2500"
-                )
-                last_exc: Exception | None = None
-                for attempt in range(3):
-                    try:
-                        with urllib.request.urlopen(url, timeout=5) as resp:
-                            data = json.loads(resp.read().decode())
-                            delay = int(data.get("delay", 0))
-                            if delay <= 0:
-                                raise RuntimeError(f"invalid delay {data}")
-                            print(f"PROBE OK  {name:<16} {delay} ms (attempt {attempt + 1}/3)")
-                            last_exc = None
-                            break
-                    except Exception as exc:
-                        last_exc = exc
-                        if attempt < 2:
-                            time.sleep(1)
-                if last_exc is not None:
-                    print(f"PROBE ERR {name:<16} {last_exc}")
-                    failures.append(f"{name}: {last_exc}")
-
-            if failures:
-                raise RuntimeError("Live proxy verification failed:\n  " + "\n  ".join(failures))
-        finally:
-            proc.terminate()
-            proc.wait(timeout=5)
+def discover_surge_relay_targets(prefix: str, surge_root: Path = SURGE_ROOT) -> dict[str, str]:
+    """Read sibling surge/nodes/*.env RELAYS to map RelayName -> euvergeX target name."""
+    mapping: dict[str, str] = {}
+    if not (surge_root / "nodes").is_dir():
+        return mapping
+    for p in sorted((surge_root / "nodes").glob("*.env")):
+        env_kv: dict[str, str] = {}
+        for tok in shlex.split(p.read_text(), comments=True, posix=True):
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                env_kv[k] = v
+        for line in env_kv.get("RELAYS", "").splitlines():
+            line = re.sub(r"#.*", "", line).strip()
+            for item in line.split():
+                parts = item.split("|")
+                if len(parts) != 5:
+                    continue
+                rname, _, _, _, tspec = parts
+                if tspec.startswith("@"):
+                    alias = tspec[1:].split(":", 1)[0]
+                    if alias.startswith(prefix):
+                        mapping[rname] = alias
+                else:
+                    sub = tspec.split(".", 1)[0]
+                    if sub.startswith(prefix):
+                        mapping[rname] = sub
+    return mapping
 
 
-def inline_seq(items: list[Any]) -> CommentedSeq:
-    seq = CommentedSeq(items)
-    seq.fa.set_flow_style()
-    return seq
+def refresh_cross_cluster_relays(
+    existing_proxies: list[dict[str, Any]],
+    new_proxies: list[dict[str, Any]],
+    prefix: str,
+    surge_map: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Keep *-Relay* proxies targeting euverge* in sync when secrets, SNI, port, or domain change."""
+    new_by_name = {str(p["name"]): p for p in new_proxies}
+    old_uuid_to_pname: dict[str, str] = {}
+    for p in existing_proxies:
+        if isinstance(p, dict) and str(p.get("name", "")).startswith(prefix) and p.get("type") == "vless" and p.get("uuid"):
+            old_uuid_to_pname[str(p["uuid"])] = str(p["name"])
+
+    relay_map = surge_map if surge_map is not None else discover_surge_relay_targets(prefix)
+    for p in existing_proxies:
+        if not isinstance(p, dict):
+            continue
+        rname = str(p.get("name", ""))
+        if "Relay" not in rname:
+            continue
+        ptype = str(p.get("type", ""))
+        target_base = relay_map.get(rname, "")
+        if not target_base:
+            if ptype == "hysteria2":
+                sni_sub = str(p.get("sni", "")).split(".", 1)[0]
+                if sni_sub.startswith(prefix):
+                    target_base = sni_sub
+            elif ptype == "vless":
+                target_base = old_uuid_to_pname.get(str(p.get("uuid", "")), "")
+        if not target_base:
+            continue
+
+        if ptype == "vless" and target_base in new_by_name:
+            src = new_by_name[target_base]
+            p["port"] = src["port"]
+            p["uuid"] = src["uuid"]
+            p["servername"] = src["servername"]
+            p["udp"] = True
+            p["packet-encoding"] = "xudp"
+            p["reality-opts"] = dict(src["reality-opts"])
+        elif ptype == "hysteria2" and f"{target_base}-hy2" in new_by_name:
+            src = new_by_name[f"{target_base}-hy2"]
+            p["password"] = src["password"]
+            p["obfs"] = "salamander"
+            p["obfs-password"] = src["obfs-password"]
+            p["sni"] = src["sni"]
+            if "ports" in p:
+                p["hop-interval"] = src["hop-interval"]
+    return existing_proxies
 
 
 def update_clash_yaml(
-    cfg_path: Path, mihomo_bin: str, hosts_map: dict[str, str], proxies: list[dict[str, Any]], direct_domains: list[str]
+    cfg_path: Path,
+    mihomo_bin: str,
+    cluster: dict[str, Any],
+    hosts_map: dict[str, str],
+    proxies: list[dict[str, Any]],
+    direct_domains: list[str],
+    priority_names: list[str] | None = None,
+    surge_map: dict[str, str] | None = None,
 ) -> str:
-    yaml = YAML()
-    yaml.preserve_quotes = True
-    yaml.width = 4096
-    data = yaml.load(cfg_path.read_text())
+    prefix = cluster["clash"]["proxy_prefix"]
+    group_name = cluster["clash"]["group_name"]
+    domain = cluster["domain"]
+    wg_subnet = str(cluster.get("wg_subnet") or "").strip()
+    prefix_re = re.compile(rf"^{re.escape(prefix)}\d+\.")
+    rule_re = re.compile(rf"^DOMAIN,{re.escape(prefix)}\d+\.[^,]+,DIRECT$")
+
+    if _RuamelYAML is not None:
+        yaml = _RuamelYAML()
+        yaml.preserve_quotes = True
+        yaml.width = 4096
+        data = yaml.load(cfg_path.read_text())
+    else:
+        yaml = None
+        data = _pyyaml.safe_load(cfg_path.read_text())
     data["ipv6"] = False
     data.setdefault("dns", {})["ipv6"] = False
 
     hosts = data.setdefault("hosts", {})
-    for key in [k for k in list(hosts.keys()) if re.match(r"^euverge\d+\.", str(k)) and k not in hosts_map]:
+    for key in [k for k in list(hosts.keys()) if prefix_re.match(str(k)) and k not in hosts_map]:
         del hosts[key]
     for fqdn, ip in hosts_map.items():
         hosts[fqdn] = ip
 
-    existing_proxies = data.setdefault("proxies", [])
-    by_name = {item["name"]: idx for idx, item in enumerate(existing_proxies) if isinstance(item, dict) and "name" in item}
-    new_names = [p["name"] for p in proxies]
-    for p in proxies:
-        if p["name"] in by_name:
-            existing_proxies[by_name[p["name"]]] = p
-        else:
-            existing_proxies.append(p)
-
-    preferred = [
-        "euverge0-hy2", "euverge1-hy2", "euverge2-hy2", "euverge3-hy2",
-        "euverge0", "euverge1", "euverge2", "euverge3",
-        "euverge4-hy2", "euverge4",
+    existing_proxies = refresh_cross_cluster_relays(list(data.setdefault("proxies", [])), proxies, prefix, surge_map=surge_map)
+    new_names = [str(p["name"]) for p in proxies]
+    new_name_set = set(new_names)
+    filtered_proxies = [
+        item for item in existing_proxies
+        if not (isinstance(item, dict) and str(item.get("name", "")) in new_name_set)
     ]
-    ordered_names = [n for n in preferred if n in new_names] + [n for n in new_names if n not in preferred]
+    bay_last_idx = max(
+        (i for i, item in enumerate(filtered_proxies)
+         if isinstance(item, dict) and str(item.get("name", "")).startswith("bayverge")),
+        default=-1,
+    )
+    if bay_last_idx >= 0:
+        ins = bay_last_idx + 1
+        data["proxies"] = filtered_proxies[:ins] + proxies + filtered_proxies[ins:]
+    else:
+        data["proxies"] = filtered_proxies + proxies
 
-    groups = data.setdefault("proxy-groups", [])
-    eu_fallback_group = {
-        "name": "EU-Fallback",
+    if priority_names is None:
+        priority_names = [n for n in new_names if n.endswith("-hy2")] + [n for n in new_names if not n.endswith("-hy2")]
+
+    groups = [
+        g for g in data.setdefault("proxy-groups", [])
+        if not (isinstance(g, dict) and g.get("name") == group_name)
+    ]
+    eu_group = {
+        "name": group_name,
         "type": "fallback",
-        "proxies": inline_seq(ordered_names + ["DIRECT"]),
+        "proxies": inline_seq(priority_names + ["DIRECT"]),
         "url": "http://cp.cloudflare.com/generate_204",
         "interval": 180,
     }
     group_idx = {g["name"]: i for i, g in enumerate(groups) if isinstance(g, dict) and "name" in g}
-    if "EU-Fallback" in group_idx:
-        groups[group_idx["EU-Fallback"]] = eu_fallback_group
+    if "BAY-Fallback" in group_idx:
+        groups.insert(group_idx["BAY-Fallback"] + 1, eu_group)
+    elif "FastBack" in group_idx:
+        groups.insert(group_idx["FastBack"] + 1, eu_group)
     else:
-        insert_pos = group_idx.get("FastBack", 1) + 1
-        groups.insert(insert_pos, eu_fallback_group)
+        groups.append(eu_group)
+    data["proxy-groups"] = groups
 
-    target_groups = {"Verge", "故障转移", "FastBack", "自动选择", "AI服务", "流媒体", "社交媒体", "谷歌服务", "苹果服务", "电报消息", "游戏平台", "广告拦截"}
+    select_fallback_groups = {"Verge", "AI服务", "流媒体", "社交媒体", "谷歌服务", "苹果服务", "电报消息", "游戏平台"}
+    target_groups = select_fallback_groups | {"故障转移", "FastBack", "自动选择", "广告拦截"}
     for g in groups:
         gname = g.get("name")
         if gname not in target_groups:
             continue
-        plist = list(g.get("proxies", []))
-        if "EU-Fallback" not in plist and gname in {"Verge", "AI服务", "流媒体", "社交媒体", "谷歌服务", "苹果服务", "电报消息", "游戏平台"}:
-            idx = 1 if len(plist) > 0 else 0
-            plist.insert(idx, "EU-Fallback")
-        for pname in new_names:
-            if pname not in plist:
-                if "DIRECT" in plist:
-                    plist.insert(plist.index("DIRECT"), pname)
-                else:
-                    plist.append(pname)
+        plist = [x for x in g.get("proxies", []) if x != group_name and not str(x).startswith(prefix)]
+        if gname in select_fallback_groups:
+            if "BAY-Fallback" in plist:
+                idx = plist.index("BAY-Fallback") + 1
+            elif "BAY-Relay" in plist:
+                idx = plist.index("BAY-Relay") + 1
+            else:
+                idx = 1 if len(plist) > 0 else 0
+            plist.insert(idx, group_name)
+        insert_list = priority_names if g.get("type") in ("fallback", "url-test") else new_names
+        bay_member_last = max((i for i, x in enumerate(plist) if str(x).startswith("bayverge")), default=-1)
+        if bay_member_last >= 0:
+            pos = bay_member_last + 1
+            plist[pos:pos] = insert_list
+        elif "DIRECT" in plist:
+            d_idx = plist.index("DIRECT")
+            plist[d_idx:d_idx] = insert_list
+        else:
+            plist.extend(insert_list)
         g["proxies"] = inline_seq(plist)
 
-    rules = [
-        r
-        for r in data.get("rules", [])
-        if not (
-            isinstance(r, str)
-            and re.match(r"^DOMAIN,euverge\d+\.[^,]+,DIRECT$", r)
-            and r.split(",")[1] not in direct_domains
-        )
+    top_rules = [f"DOMAIN,{fqdn},DIRECT" for fqdn in direct_domains]
+    ip_rules = [f"IP-CIDR,{ip}/32,DIRECT,no-resolve" for ip in hosts_map.values()]
+    if wg_subnet:
+        ip_rules.append(f"IP-CIDR,{wg_subnet},DIRECT,no-resolve")
+    domain_rule = f"DOMAIN-SUFFIX,{domain},Verge"
+    eu_block = top_rules + ip_rules + [domain_rule]
+    managed_exact = set(eu_block) | {f"IP-CIDR,{ip}/32,DIRECT" for ip in hosts_map.values()}
+    cleaned_rules = [
+        r for r in data.get("rules", [])
+        if not (isinstance(r, str) and (rule_re.match(r) or r in managed_exact))
     ]
-    for fqdn in reversed(direct_domains):
-        rule = f"DOMAIN,{fqdn},DIRECT"
-        if rule not in rules:
-            rules.insert(0, rule)
-    data["rules"] = rules
+    anchor_idx = next(
+        (i + 1 for i, r in enumerate(cleaned_rules) if isinstance(r, str) and "aichorage.de" in r),
+        None,
+    )
+    if anchor_idx is None:
+        anchor_idx = next(
+            (i + 1 for i, r in enumerate(cleaned_rules) if isinstance(r, str) and "aichorage.dpdns.org" in r),
+            0,
+        )
+    while anchor_idx < len(cleaned_rules) and isinstance(cleaned_rules[anchor_idx], str) and "aichorage.de" in cleaned_rules[anchor_idx]:
+        anchor_idx += 1
+    data["rules"] = cleaned_rules[:anchor_idx] + eu_block + cleaned_rules[anchor_idx:]
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     bak = cfg_path.with_name(f"{cfg_path.name}.bak.{stamp}")
     shutil.copy2(cfg_path, bak)
+    for old_bak in sorted(cfg_path.parent.glob(f"{cfg_path.name}.bak.20*"), key=lambda p: p.stat().st_mtime, reverse=True)[3:]:
+        old_bak.unlink(missing_ok=True)
 
     tmp_out = cfg_path.with_suffix(".yaml.tmp")
     with tmp_out.open("w") as f:
-        yaml.dump(data, f)
+        if yaml is not None:
+            yaml.dump(data, f)
+        else:
+            _pyyaml.safe_dump(data, f, sort_keys=False, allow_unicode=True)
 
-    subprocess.run(
-        [mihomo_bin, "-t", "-d", str(cfg_path.parent), "-f", str(tmp_out)],
-        check=True,
-    )
+    subprocess.run([mihomo_bin, "-t", "-d", str(cfg_path.parent), "-f", str(tmp_out)], check=True)
     os.replace(tmp_out, cfg_path)
     try:
         req = urllib.request.Request(
@@ -310,76 +351,10 @@ def update_clash_yaml(
             headers={"Content-Type": "application/json"},
             method="PUT",
         )
-        with urllib.request.urlopen(req, timeout=3):
-            pass
+        urllib.request.urlopen(req, timeout=3).read()
     except Exception:
         pass
     return f"UPDATED {cfg_path} (backup: {bak.name})"
-
-
-def verify_egress_live(mihomo_bin: str, cfg_path: Path) -> None:
-    yaml = YAML()
-    data = yaml.load(cfg_path.read_text())
-    hosts_map = {str(k): str(v) for k, v in (data.get("hosts") or {}).items() if re.match(r"^euverge\d+\.", str(k))}
-    eu_proxies = [p for p in data.get("proxies", []) if isinstance(p, dict) and str(p.get("name", "")).startswith("euverge")]
-    if not eu_proxies:
-        raise SystemExit(f"No euverge* proxies found in {cfg_path}")
-
-    phys_if = detect_physical_interface()
-    probe_proxies = [{**dict(p), "interface-name": phys_if} if phys_if else dict(p) for p in eu_proxies]
-    listeners = [
-        {"name": f"egress-{i}", "type": "http", "port": 19120 + i, "listen": "127.0.0.1", "proxy": p["name"]}
-        for i, p in enumerate(probe_proxies)
-    ]
-    with tempfile.TemporaryDirectory(prefix="mihomo-egress-") as tmpdir:
-        tmp = Path(tmpdir)
-        cfg = {
-            "log-level": "silent",
-            "ipv6": False,
-            "hosts": hosts_map,
-            "dns": {"enable": True, "ipv6": False, "use-hosts": True, "enhanced-mode": "normal", "nameserver": ["223.5.5.5", "1.1.1.1"]},
-            "listeners": listeners,
-            "proxies": probe_proxies,
-        }
-        cfg_file = tmp / "egress.yaml"
-        with cfg_file.open("w") as f:
-            yaml.dump(cfg, f)
-
-        proc = subprocess.Popen(
-            [mihomo_bin, "-d", str(tmp), "-f", str(cfg_file)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        try:
-            time.sleep(1.5)
-            failures: list[str] = []
-            for idx, p in enumerate(probe_proxies):
-                port = 19120 + idx
-                expected_ip = hosts_map.get(str(p.get("server", "")), "")
-                r4 = subprocess.run(
-                    ["curl", "-fsS", "--max-time", "8", "-x", f"http://127.0.0.1:{port}", "https://api64.ipify.org"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                r6 = subprocess.run(
-                    ["curl", "-fsS", "--max-time", "6", "-x", f"http://127.0.0.1:{port}", "https://api6.ipify.org"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                ip4 = r4.stdout.strip() if r4.returncode == 0 else f"ERR({r4.returncode})"
-                ip6_leaked = r6.returncode == 0 and bool(r6.stdout.strip())
-                ok = r4.returncode == 0 and (not expected_ip or ip4 == expected_ip) and not ip6_leaked
-                ip6_label = f"LEAK({r6.stdout.strip()})" if ip6_leaked else f"BLOCKED({r6.returncode})"
-                print(f"{'OK  ' if ok else 'FAIL'} {p['name']:14s} ipv4={ip4:16s} ipv6={ip6_label}")
-                if not ok:
-                    failures.append(f"{p['name']}: ipv4={ip4} expected={expected_ip} ipv6={ip6_label}")
-            if failures:
-                raise SystemExit("Proxy egress verification failed:\n  " + "\n  ".join(failures))
-        finally:
-            proc.terminate()
-            proc.wait(timeout=5)
 
 
 def main() -> int:
@@ -387,21 +362,27 @@ def main() -> int:
     parser.add_argument("--config", required=True)
     parser.add_argument("--probe-only", action="store_true")
     parser.add_argument("--verify-egress", action="store_true")
+    parser.add_argument("--benchmark", action="store_true")
     args = parser.parse_args()
 
     mihomo_bin = find_mihomo()
-    if args.verify_egress:
-        verify_egress_live(mihomo_bin, Path(args.config))
+    if args.verify_egress or args.benchmark:
+        cfg, _ = load_cluster_and_endpoints()
+        prefix = cfg["cluster"]["clash"]["proxy_prefix"]
+        if args.verify_egress:
+            verify_egress_live(mihomo_bin, Path(args.config), prefix)
+        if args.benchmark:
+            benchmark_proxies_live(mihomo_bin, Path(args.config), prefix)
         return 0
 
     payload = json.load(sys.stdin)
     hosts_map, proxies, direct_domains = build_proxy_entries(payload)
-    probe_proxies_live(mihomo_bin, hosts_map, proxies)
+    locally_reachable = probe_proxies_live(mihomo_bin, hosts_map, proxies)
+    priority_names = build_priority_names(payload, proxies, locally_reachable=locally_reachable)
     if args.probe_only:
         print("PROBE ONLY SUCCEEDED")
         return 0
-    msg = update_clash_yaml(Path(args.config), mihomo_bin, hosts_map, proxies, direct_domains)
-    print(msg)
+    print(update_clash_yaml(Path(args.config), mihomo_bin, payload["cluster"], hosts_map, proxies, direct_domains, priority_names))
     return 0
 
 

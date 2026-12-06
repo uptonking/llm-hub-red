@@ -11,7 +11,7 @@ services:
     pids_limit: {{ services.status.pids_limit }}
     ports:
       - "127.0.0.1:{{ services.status.port }}:8090/tcp"
-      - "{{ nodes[cluster.leader_node].wg_ip }}:{{ services.status.port }}:8090/tcp"
+      - "{{ node_endpoints[cluster.leader_node].wg_ip }}:{{ services.status.port }}:8090/tcp"
     environment:
       APP_URL: ${BESZEL_APP_URL}
       DISABLE_PASSWORD_AUTH: "false"

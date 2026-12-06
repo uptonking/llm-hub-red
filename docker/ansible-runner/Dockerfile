@@ -11,6 +11,7 @@ RUN apk add --no-cache \
     jq \
     python3 \
     py3-yaml \
+    py3-ruamel.yaml \
     py3-jinja2 \
     py3-cryptography \
     py3-jmespath \

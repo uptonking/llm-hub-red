@@ -62,7 +62,7 @@ http://:8081 {
 		import forward_verified_client_ip
 	}
 {% else %}
-	reverse_proxy http://{{ nodes[svc.node].wg_ip }}:{{ cluster.worker_http_port }} {
+	reverse_proxy http://{{ node_endpoints[svc.node].wg_ip }}:{{ cluster.worker_http_port }} {
 		flush_interval -1
 		transport http {
 			keepalive 90s

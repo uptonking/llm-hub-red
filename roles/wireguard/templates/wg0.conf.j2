@@ -1,5 +1,5 @@
 [Interface]
-Address = {{ nodes[inventory_hostname].wg_ip }}/24
+Address = {{ node_endpoints[inventory_hostname].wg_ip }}/24
 ListenPort = {{ cluster.wg_port }}
 MTU = {{ cluster.wg_mtu | default(1280) }}
 PrivateKey = {{ wg_keys[inventory_hostname].private_key }}
@@ -19,8 +19,8 @@ PostDown = iptables -t mangle -D OUTPUT -o wg0 -p tcp --tcp-flags SYN,RST SYN -j
 [Peer]
 # {{ peer_name }}
 PublicKey = {{ wg_keys[peer_name].public_key }}
-AllowedIPs = {{ peer.wg_ip }}/32
-Endpoint = {{ peer.public_ip }}:{{ cluster.wg_port }}
+AllowedIPs = {{ node_endpoints[peer_name].wg_ip }}/32
+Endpoint = {{ node_endpoints[peer_name].public_ip }}:{{ cluster.wg_port }}
 PersistentKeepalive = 25
 
 {% endif %}

@@ -10,7 +10,7 @@ services:
     cpus: "{{ services.redis.cpus }}"
     pids_limit: {{ services.redis.pids_limit }}
     ports:
-      - "{{ nodes[services.redis.node].wg_ip }}:{{ services.redis.port }}:6379/tcp"
+      - "{{ node_endpoints[services.redis.node].wg_ip }}:{{ services.redis.port }}:6379/tcp"
     environment:
       TZ: {{ cluster.timezone }}
       REDIS_PASSWORD: ${REDIS_PASSWORD}

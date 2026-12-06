@@ -21,12 +21,13 @@ steps:
       SOPS_AGE_KEY_FILE: /run/ci-secrets/age.key
       ANSIBLE_PRIVATE_KEY_FILE: /run/ci-secrets/deploy_id_ed25519
       ANSIBLE_HOST_KEY_CHECKING: "False"
-      ANSIBLE_FORKS: "2"
+      ANSIBLE_FORKS: "3"
       ANSIBLE_FORCE_COLOR: "1"
     commands:
-      - chmod 0755 .
+      - chmod 0755 . inventory/hosts.py
       - export ANSIBLE_CONFIG="$PWD/ansible.cfg"
       - chmod +x scripts/tests/*.sh
       - ./scripts/tests/check-code-size.sh </dev/null
+      - ./scripts/tests/run-all.sh --ci </dev/null
       - ansible-playbook --syntax-check playbooks/site.yml </dev/null
       - python3 scripts/ci-deploy.py </dev/null

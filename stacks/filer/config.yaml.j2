@@ -5,7 +5,7 @@ http:
   trustProxyHeaders: true
   trustedProxies:
     - "127.0.0.1/32"
-    - "10.77.0.0/24"
+    - "{{ cluster.wg_subnet }}"
     - "172.16.0.0/12"
   externalUrl: "https://{{ services.filer.subdomain }}.{{ cluster.domain }}"
 server:

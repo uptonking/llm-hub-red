@@ -1,14 +1,25 @@
 {
   "log": {
+    "access": "none",
     "loglevel": "warning"
   },
   "dns": {
+    "hosts": {
+      "cp.cloudflare.com": [
+        "1.1.1.1",
+        "1.0.0.1"
+      ]
+    },
     "servers": [
       "1.1.1.1",
-      "8.8.8.8",
-      "localhost"
+      "8.8.4.4"
     ],
-    "queryStrategy": "UseIPv4"
+    "disableFallbackIfMatch": true,
+    "queryStrategy": "UseIPv4",
+    "enableParallelQuery": true,
+    "serveStale": true,
+    "serveExpiredTTL": 86400,
+    "cacheStrategy": "CacheOnDemand"
   },
   "policy": {
     "levels": {
@@ -17,14 +28,14 @@
         "connIdle": 300,
         "uplinkOnly": 2,
         "downlinkOnly": 5,
-        "bufferSize": 512
+        "bufferSize": {{ 1024 if proxy_node.low_resource_profile | default(false) else 2048 }}
       }
     }
   },
   "inbounds": [
     {
       "listen": "0.0.0.0",
-      "port": {{ cluster.proxy_defaults.vless_port }},
+      "port": {{ proxy_node.vless_port | default(cluster.proxy_defaults.vless_port) }},
       "protocol": "vless",
       "settings": {
         "clients": [
@@ -42,16 +53,20 @@
           "show": false,
           "dest": "{{ cluster.proxy_defaults.reality_dest }}",
           "xver": 0,
-          "serverNames": [
-            "{{ cluster.proxy_defaults.reality_servername }}",
-            "yahoo.com"
-          ],
+          "serverNames": {{ ([cluster.proxy_defaults.reality_servername] + (cluster.proxy_defaults.reality_alt_names | default([]))) | tojson }},
           "privateKey": "{{ proxy_sec.reality_private_key }}",
           "shortIds": [
             "{{ proxy_sec.reality_short_id }}"
           ],
           "minClientVer": "1.8.2",
           "maxTimeDiff": 60000
+        },
+        "sockopt": {
+          "tcpFastOpen": true,
+          "tcpNoDelay": true,
+          "tcpCongestion": "bbr",
+          "tcpKeepAliveIdle": 30,
+          "tcpKeepAliveInterval": 10
         }
       },
       "sniffing": {
@@ -65,6 +80,15 @@
       "tag": "direct",
       "settings": {
         "domainStrategy": "ForceIPv4"
+      },
+      "streamSettings": {
+        "sockopt": {
+          "tcpFastOpen": true,
+          "tcpNoDelay": true,
+          "tcpCongestion": "bbr",
+          "tcpKeepAliveIdle": 30,
+          "tcpKeepAliveInterval": 10
+        }
       }
     },
     {
@@ -73,7 +97,7 @@
     }
   ],
   "routing": {
-    "domainStrategy": "AsIs",
+    "domainStrategy": "IPIfNonMatch",
     "rules": [
       {
         "type": "field",

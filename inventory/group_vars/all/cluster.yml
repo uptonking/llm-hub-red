@@ -1,36 +1,45 @@
 cluster:
   name: llm-hub-red
+  chain_prefix: LLM_HUB_RED
   domain: szlottery.eu.org
   acme_email: admin@szlottery.eu.org
   timezone: Asia/Shanghai
   leader_node: euleader
   wg_subnet: 10.77.0.0/24
-  wg_prefix: 10.77.0
   wg_port: 20000
   wg_mtu: 1280
   worker_http_port: 8080
   masquerade_http_port: 8081
+  clash:
+    proxy_prefix: euverge
+    group_name: EU-Fallback
   proxy_defaults:
     hy2_port: 443
     hy2_hop_range: "20001-30000"
-    vless_port: 8443
-    reality_servername: www.yahoo.com
-    reality_dest: www.yahoo.com:443
+    hy2_hop_interval: 45
+    vless_port: 443
+    proxy_gid: 65532
+    reality_servername: www.apple.com
+    reality_dest: www.apple.com:443
+    reality_alt_names:
+      - itunes.apple.com
+      - images.apple.com
 
 nodes:
   euleader:
-    public_ip: 151.242.127.35
-    wg_ip: 10.77.0.10
+    role: leader
+    provider: eugamehost-uk-1g
     proxy_name: euverge0
     ram_mb: 929
     low_resource_profile: true
+    vless_port: 8443
     hy2_hop_range: "20001-20022"
     proxies:
       vless: true
       hy2: true
   euworker_1:
-    public_ip: 37.114.48.113
-    wg_ip: 10.77.0.11
+    role: worker
+    provider: synlinq-de-2g
     proxy_name: euverge1
     ram_mb: 1971
     low_resource_profile: false
@@ -38,8 +47,8 @@ nodes:
       vless: true
       hy2: true
   euworker_2:
-    public_ip: 185.45.194.24
-    wg_ip: 10.77.0.12
+    role: worker
+    provider: hostsailor-nl-2g
     proxy_name: euverge2
     ram_mb: 1964
     low_resource_profile: false
@@ -47,20 +56,22 @@ nodes:
       vless: true
       hy2: true
   euworker_3:
-    public_ip: 195.170.172.228
-    wg_ip: 10.77.0.13
+    role: worker
+    provider: nextgenwebs-nl-2g
     proxy_name: euverge3
     ram_mb: 1973
     low_resource_profile: false
+    vless_port: 8443
     proxies:
       vless: true
       hy2: true
   euworker_4:
-    public_ip: 62.105.222.178
-    wg_ip: 10.77.0.14
+    role: worker
+    provider: deluxhost-nl-4g
     proxy_name: euverge4
     ram_mb: 3922
     low_resource_profile: false
+    clash_priority: 90
     proxies:
       vless: true
       hy2: true
@@ -68,6 +79,9 @@ nodes:
 services:
   status:
     enabled: true
+    kind: role
+    role_name: beszel
+    tier: core
     node: euleader
     subdomain: status
     exposure: leader_local
@@ -80,6 +94,9 @@ services:
       - data.db
   woodpecker:
     enabled: true
+    kind: role
+    role_name: woodpecker
+    tier: app
     node: euleader
     subdomain: ci
     exposure: leader_local
@@ -92,6 +109,8 @@ services:
       - woodpecker.sqlite
   auther:
     enabled: true
+    kind: stack
+    tier: core
     node: euleader
     subdomain: auther
     exposure: leader_local
@@ -105,6 +124,8 @@ services:
       - config/oidc-rsa-private.pem
   postgres:
     enabled: true
+    kind: stack
+    tier: data
     node: euworker_1
     subdomain: ""
     exposure: internal_wg
@@ -117,6 +138,8 @@ services:
       - pgdata/PG_VERSION
   redis:
     enabled: true
+    kind: stack
+    tier: data
     node: euworker_2
     subdomain: ""
     exposure: internal_wg
@@ -129,6 +152,8 @@ services:
       - data/appendonlydir
   gtea:
     enabled: true
+    kind: stack
+    tier: app
     node: euworker_2
     subdomain: gtea
     exposure: leader_proxy
@@ -141,6 +166,8 @@ services:
       - data/gitea/gitea.db
   aichorouter:
     enabled: true
+    kind: stack
+    tier: app
     node: euworker_3
     subdomain: aichorouter
     exposure: leader_proxy
@@ -152,6 +179,8 @@ services:
     state_paths: []
   cpapi:
     enabled: true
+    kind: stack
+    tier: app
     node: euworker_3
     subdomain: cpapi
     exposure: leader_proxy
@@ -164,6 +193,8 @@ services:
       - runtime/config.yaml
   cpamp:
     enabled: true
+    kind: stack
+    tier: app
     node: euworker_3
     subdomain: cpamp
     exposure: leader_proxy
@@ -177,6 +208,8 @@ services:
       - data/data.key
   mail:
     enabled: true
+    kind: stack
+    tier: app
     node: euworker_3
     subdomain: mail
     exposure: direct_and_proxy
@@ -208,6 +241,8 @@ services:
         value: "v=DKIM1; k=ed25519; h=sha256; p=Cmx3r7ECyPgDYKLtJfCIxUWAVYh+cLo4lsBAtc1PcVQ="
   aichor:
     enabled: true
+    kind: stack
+    tier: app
     node: euworker_4
     subdomain: aichor
     exposure: leader_proxy
@@ -222,6 +257,8 @@ services:
       - home/.paseo/config.json
   filer:
     enabled: true
+    kind: stack
+    tier: app
     node: euworker_4
     subdomain: filer
     exposure: leader_proxy

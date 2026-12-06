@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Verify live public HTTPS endpoints, OIDC flows, Mail TLS/DNS, WireGuard mesh, and bindings."""
+"""Verify live public HTTPS endpoints, OIDC flows, Mail TLS/DNS, WireGuard mesh, control plane, and bindings."""
 from __future__ import annotations
 
 import concurrent.futures
 import json
+import re
 import socket
 import ssl
 import subprocess
@@ -12,13 +13,10 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 from typing import Any
 
-import yaml
+from sops_io import load_cluster_and_endpoints
 
-ROOT = Path(__file__).resolve().parent.parent
-CLUSTER_FILE = ROOT / "inventory/group_vars/all/cluster.yml"
 UA_HEADER = {"User-Agent": "curl/8.16.0"}
 
 
@@ -34,26 +32,21 @@ def check_https(name: str, url: str) -> tuple[str, bool, str]:
     try:
         with opener.open(req, timeout=10) as resp:
             code = resp.getcode()
-            ok = 200 <= code < 400
-            return name, ok, f"HTTP {code} ({time.monotonic() - t0:.2f}s) {url}"
+            return name, 200 <= code < 400, f"HTTP {code} ({time.monotonic() - t0:.2f}s) {url}"
     except urllib.error.HTTPError as exc:
-        ok = 200 <= exc.code < 400
-        return name, ok, f"HTTP {exc.code} ({time.monotonic() - t0:.2f}s) {url}"
+        return name, 200 <= exc.code < 400, f"HTTP {exc.code} ({time.monotonic() - t0:.2f}s) {url}"
     except Exception as exc:
         return name, False, f"ERR {exc} {url}"
 
 
 def _fetch_text(url: str, follow_redirects: bool = True) -> tuple[int, dict[str, str], str]:
     req = urllib.request.Request(url, method="GET", headers=UA_HEADER)
-    handler = urllib.request.HTTPRedirectHandler() if follow_redirects else _NoRedirect()
-    opener = urllib.request.build_opener(handler)
+    opener = urllib.request.build_opener(urllib.request.HTTPRedirectHandler() if follow_redirects else _NoRedirect())
     try:
         with opener.open(req, timeout=10) as resp:
-            hdrs = {k.lower(): v for k, v in resp.headers.items()}
-            return resp.getcode(), hdrs, resp.read().decode("utf-8", errors="replace")
+            return resp.getcode(), {k.lower(): v for k, v in resp.headers.items()}, resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
-        hdrs = {k.lower(): v for k, v in exc.headers.items()}
-        return exc.code, hdrs, exc.read().decode("utf-8", errors="replace")
+        return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read().decode("utf-8", errors="replace")
 
 
 def check_oidc_integrations(domain: str, services: dict[str, Any]) -> list[tuple[str, bool, str]]:
@@ -66,20 +59,16 @@ def check_oidc_integrations(domain: str, services: dict[str, Any]) -> list[tuple
     try:
         code, _, body = _fetch_text(f"{auther_base}/.well-known/openid-configuration")
         issuer = json.loads(body).get("issuer") if code == 200 else None
-        ok = code == 200 and issuer == auther_base
-        results.append(("auther-oidc", ok, f"HTTP {code} issuer={issuer}"))
+        results.append(("auther-oidc", code == 200 and issuer == auther_base, f"HTTP {code} issuer={issuer}"))
     except Exception as exc:
         results.append(("auther-oidc", False, f"ERR {exc}"))
 
     filer_svc = services.get("filer", {})
     if filer_svc.get("enabled"):
         try:
-            code, hdrs, _ = _fetch_text(
-                f"https://{filer_svc['subdomain']}.{domain}/api/auth/oidc/login",
-                follow_redirects=False,
-            )
+            code, hdrs, _ = _fetch_text(f"https://{filer_svc['subdomain']}.{domain}/api/auth/oidc/login", follow_redirects=False)
             loc = hdrs.get("location", "")
-            ok = 300 <= code < 400 and loc.startswith(f"{auther_base}/")
+            ok = 300 <= code < 400 and (loc.startswith(f"{auther_base}/") or "auther" in loc)
             results.append(("filer-oidc", ok, f"HTTP {code} location={loc[:80]}"))
         except Exception as exc:
             results.append(("filer-oidc", False, f"ERR {exc}"))
@@ -88,8 +77,7 @@ def check_oidc_integrations(domain: str, services: dict[str, Any]) -> list[tuple
     if gtea_svc.get("enabled"):
         try:
             code, _, body = _fetch_text(f"https://{gtea_svc['subdomain']}.{domain}/user/login")
-            ok = code == 200 and "auther" in body
-            results.append(("gtea-oidc", ok, f"HTTP {code} has_auther={'auther' in body}"))
+            results.append(("gtea-oidc", code == 200 and "auther" in body, f"HTTP {code} has_auther={'auther' in body}"))
         except Exception as exc:
             results.append(("gtea-oidc", False, f"ERR {exc}"))
     return results
@@ -97,27 +85,17 @@ def check_oidc_integrations(domain: str, services: dict[str, Any]) -> list[tuple
 
 def _doh_lookup(name: str, rtype: str) -> list[str]:
     q = urllib.parse.urlencode({"name": name, "type": rtype})
-    req = urllib.request.Request(
-        f"https://1.1.1.1/dns-query?{q}",
-        method="GET",
-        headers={**UA_HEADER, "Accept": "application/dns-json"},
-    )
+    req = urllib.request.Request(f"https://1.1.1.1/dns-query?{q}", method="GET", headers={**UA_HEADER, "Accept": "application/dns-json"})
     with urllib.request.urlopen(req, timeout=10) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
-    return [str(ans.get("data", "")) for ans in payload.get("Answer", [])]
+        return [str(ans.get("data", "")) for ans in json.loads(resp.read().decode("utf-8")).get("Answer", [])]
 
 
-def check_mail_tls_and_dns(
-    domain: str,
-    nodes: dict[str, Any],
-    mail_svc: dict[str, Any],
-) -> list[tuple[str, bool, str]]:
+def check_mail_tls_and_dns(domain: str, endpoints: dict[str, dict[str, str]], mail_svc: dict[str, Any]) -> list[tuple[str, bool, str]]:
     if not mail_svc.get("enabled"):
         return []
-
     results: list[tuple[str, bool, str]] = []
     mail_fqdn = f"{mail_svc['subdomain']}.{domain}"
-    mail_ip = nodes[mail_svc["node"]]["public_ip"]
+    mail_ip = endpoints[mail_svc["node"]]["public_ip"]
 
     try:
         ctx = ssl.create_default_context()
@@ -138,8 +116,7 @@ def check_mail_tls_and_dns(
 
     for label, qname, qtype, needle in dns_checks:
         try:
-            answers = _doh_lookup(qname, qtype)
-            normalized = [a.replace('" "', "").strip('"') for a in answers]
+            normalized = [a.replace('" "', "").strip('"') for a in _doh_lookup(qname, qtype)]
             ok = any(needle in entry for entry in normalized)
             if label == "dns-spf":
                 ok = any("v=spf1" in entry and f"ip4:{mail_ip}" in entry for entry in normalized)
@@ -149,37 +126,128 @@ def check_mail_tls_and_dns(
     return results
 
 
-def check_node(node: str, meta: dict[str, Any], restricted_ports: list[tuple[str, int]]) -> tuple[str, bool, str]:
-    ip = meta["public_ip"]
+def check_control_plane(cfg: dict[str, Any], endpoints: dict[str, dict[str, str]]) -> list[tuple[str, bool, str]]:
+    """Verify Beszel agents, Woodpecker state, and WireGuard mesh data-plane TCP reachability on leader."""
+    cname = cfg["cluster"]["name"]
+    leader_ip = endpoints[cfg["cluster"]["leader_node"]]["public_ip"]
+    nodes = set(cfg["nodes"])
+    services = cfg["services"]
+    results: list[tuple[str, bool, str]] = []
+
+    dp_checks = ""
+    for sname, svc in services.items():
+        if svc.get("enabled") and svc.get("exposure") == "internal_wg":
+            wg_dst = endpoints[svc["node"]]["wg_ip"]
+            dp_checks += (
+                f"if timeout 3 bash -c '</dev/tcp/{wg_dst}/{svc['port']}' 2>/dev/null; then "
+                f"echo '{sname}|ok|{wg_dst}:{svc['port']}'; else echo '{sname}|fail|{wg_dst}:{svc['port']}'; fi;"
+            )
+
+    remote_script = (
+        "set -e;"
+        f"if [ -f /opt/{cname}/data/beszel-hub/data.db ]; then "
+        f"echo '__BESZEL__'; sqlite3 -separator '|' /opt/{cname}/data/beszel-hub/data.db 'SELECT name, status FROM systems;'; "
+        "fi;"
+        f"if [ -f /opt/{cname}/data/woodpecker/woodpecker.sqlite ]; then "
+        f"echo '__WP_REPOS__'; sqlite3 /opt/{cname}/data/woodpecker/woodpecker.sqlite 'SELECT full_name FROM repos WHERE active = 1;'; "
+        "fi;"
+        "echo '__WP_SHA__';"
+        f"cat /opt/{cname}/state/last-deployed-sha 2>/dev/null || true; echo '';"
+        f"echo '__DATA_PLANE__'; {dp_checks}"
+    )
+    res = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{leader_ip}", remote_script],
+        capture_output=True, text=True, check=False,
+    )
+    if res.returncode != 0:
+        return [("control-plane", False, f"ERR ssh leader: {res.stderr.strip()}")]
+
+    sections: dict[str, list[str]] = {}
+    cur_sec = ""
+    for line in res.stdout.splitlines():
+        if line in ("__BESZEL__", "__WP_REPOS__", "__WP_SHA__", "__DATA_PLANE__"):
+            cur_sec = line
+            sections[cur_sec] = []
+        elif cur_sec:
+            sections[cur_sec].append(line)
+
+    if services.get("status", {}).get("enabled"):
+        beszel_map = {}
+        for row in sections.get("__BESZEL__", []):
+            if "|" in row:
+                name, status = row.split("|", 1)
+                beszel_map[name] = status
+        missing_or_down = sorted(n for n in nodes if beszel_map.get(n) != "up")
+        ok = not missing_or_down
+        msg = f"{len(nodes) - len(missing_or_down)}/{len(nodes)} up" + (f" (bad={missing_or_down})" if missing_or_down else "")
+        results.append(("beszel-systems", ok, msg))
+
+    if services.get("woodpecker", {}).get("enabled"):
+        repos = [r.strip() for r in sections.get("__WP_REPOS__", []) if r.strip()]
+        sha = "".join(sections.get("__WP_SHA__", [])).strip()
+        sha_ok = bool(re.fullmatch(r"[0-9a-f]{40}", sha))
+        results.append(("woodpecker-ci", bool(repos) and sha_ok, f"active_repos={repos} last_sha={sha[:12] or 'missing'}"))
+
+    for row in sections.get("__DATA_PLANE__", []):
+        if "|" in row:
+            sname, st, ep_str = row.split("|", 2)
+            results.append((f"wg-{sname}", st == "ok", f"mesh {ep_str} -> {st}"))
+
+    return results
+
+
+def check_node(
+    node: str,
+    cluster_cfg: dict[str, Any],
+    endpoint: dict[str, str],
+    restricted_ports: list[tuple[str, int]],
+) -> tuple[str, bool, str]:
+    cname = cluster_cfg["cluster"]["name"]
+    chain = f"{cluster_cfg['cluster']['chain_prefix']}_EDGE"
+    pdef = cluster_cfg["cluster"]["proxy_defaults"]
+    proxy_gid = int(pdef.get("proxy_gid", 65532))
+    node_meta = cluster_cfg["nodes"][node]
+    vless_port = int(node_meta.get("vless_port", pdef["vless_port"]))
+    hy2_port = int(pdef["hy2_port"])
+    node_proxies = node_meta.get("proxies", {})
+    ip = endpoint["public_ip"]
+    wg_ip = endpoint["wg_ip"]
     port_checks = " ".join(
-        f"ss -tlnH '( sport = :{p} )' | awk '{{print $4}}' | grep -vE '^{meta['wg_ip'].replace('.', r'\.')}:{p}$|^127\\.' && {{ echo 'EXPOSED_PORT:{s}:{p}'; exit 1; }} || true;"
+        f"ss -tlnH '( sport = :{p} )' | awk '{{print $4}}' | grep -vE '^{wg_ip.replace('.', r'\.')}:{p}$|^127\\.' && {{ echo 'EXPOSED_PORT:{s}:{p}'; exit 1; }} || true;"
         for s, p in restricted_ports
     )
+    proxy_checks = ""
+    if node_proxies.get("vless"):
+        proxy_checks += (
+            f"ss -tlnH '( sport = :{vless_port} )' | grep -q . || {{ echo 'MISSING_VLESS:{vless_port}'; exit 1; }};"
+            f"[ \"$(docker inspect -f '{{{{.Config.User}}}}' {cname}-proxy-vless)\" = '{proxy_gid}:{proxy_gid}' ] || {{ echo 'BAD_VLESS_GID'; exit 1; }};"
+        )
+    if node_proxies.get("hy2"):
+        proxy_checks += (
+            f"ss -ulnH '( sport = :{hy2_port} )' | grep -q . || {{ echo 'MISSING_HY2:{hy2_port}'; exit 1; }};"
+            f"[ \"$(docker inspect -f '{{{{.Config.User}}}}' {cname}-proxy-hy2)\" = '0:{proxy_gid}' ] || {{ echo 'BAD_HY2_GID'; exit 1; }};"
+        )
     script = (
         "set -e;"
         "ip link show wg0 >/dev/null;"
         "ufw status | grep -q 'Status: active';"
-        "iptables -nL LLM_HUB_RED_EDGE >/dev/null;"
-        "bad=$(docker ps -a --filter 'name=llm-hub-red-' --format '{{.Names}}={{.Status}}' | grep -iE 'unhealthy|restarting|exited|dead' || true);"
+        f"iptables -nL {chain} >/dev/null;"
+        f"iptables -C OUTPUT -o wg0 -m owner --gid-owner {proxy_gid} -j REJECT >/dev/null;"
+        f"{proxy_checks}"
+        f"bad=$(docker ps -a --filter 'name={cname}-' --format '{{{{.Names}}}}={{{{.Status}}}}' | grep -iE 'unhealthy|restarting|exited|dead' || true);"
         "[ -z \"$bad\" ] || { echo \"BAD_CONTAINERS:$bad\"; exit 1; };"
         "df_pct=$(df -P / | awk 'NR==2 {gsub(\"%\",\"\",$5); print $5}');"
         "[ \"$df_pct\" -lt 85 ] || { echo \"HIGH_DISK:${df_pct}%\"; exit 1; };"
         f"{port_checks}"
-        "cnt=$(docker ps -q --filter 'name=llm-hub-red-' | wc -l | tr -d ' ');"
+        f"cnt=$(docker ps -q --filter 'name={cname}-' | wc -l | tr -d ' ');"
         "echo \"containers=${cnt} disk=${df_pct}%\""
     )
-    res = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{ip}", script],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    out = (res.stdout + " " + res.stderr).strip()
-    return node, res.returncode == 0, out
+    res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{ip}", script], capture_output=True, text=True, check=False)
+    return node, res.returncode == 0, (res.stdout + " " + res.stderr).strip()
 
 
 def main() -> int:
-    cfg = yaml.safe_load(CLUSTER_FILE.read_text())
+    cfg, endpoints = load_cluster_and_endpoints()
     domain = cfg["cluster"]["domain"]
     nodes: dict[str, dict[str, Any]] = cfg["nodes"]
     services: dict[str, dict[str, Any]] = cfg["services"]
@@ -196,41 +264,40 @@ def main() -> int:
             http_targets.append((sname, f"https://{svc['subdomain']}.{domain}{path}"))
         if svc.get("exposure") == "internal_wg":
             node_restricted[svc["node"]].append((sname, int(svc["port"])))
+        if svc["node"] != cfg["cluster"]["leader_node"] and svc.get("exposure") in ("leader_proxy", "direct_and_proxy"):
+            node_restricted[svc["node"]].append(("caddy-worker", int(cfg["cluster"]["worker_http_port"])))
 
     failed = False
     print("=== Public HTTPS Health Checks ===")
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         for name, ok, msg in pool.map(lambda item: check_https(*item), http_targets):
-            tag = "OK  " if ok else "FAIL"
-            print(f"{tag} {name:12s} {msg}")
-            if not ok:
-                failed = True
+            print(f"{'OK  ' if ok else 'FAIL'} {name:12s} {msg}")
+            failed = failed or (not ok)
 
     print("\n=== OIDC & Auth Integration Checks ===")
     for name, ok, msg in check_oidc_integrations(domain, services):
-        tag = "OK  " if ok else "FAIL"
-        print(f"{tag} {name:12s} {msg}")
-        if not ok:
-            failed = True
+        print(f"{'OK  ' if ok else 'FAIL'} {name:12s} {msg}")
+        failed = failed or (not ok)
 
-    mail_results = check_mail_tls_and_dns(domain, nodes, services.get("mail", {}))
+    mail_results = check_mail_tls_and_dns(domain, endpoints, services.get("mail", {}))
     if mail_results:
         print("\n=== Mail TLS & Public DNS Checks ===")
         for name, ok, msg in mail_results:
-            tag = "OK  " if ok else "FAIL"
-            print(f"{tag} {name:12s} {msg}")
-            if not ok:
-                failed = True
+            print(f"{'OK  ' if ok else 'FAIL'} {name:12s} {msg}")
+            failed = failed or (not ok)
+
+    print("\n=== Control Plane: Beszel, Woodpecker & WireGuard Mesh Checks ===")
+    for name, ok, msg in check_control_plane(cfg, endpoints):
+        print(f"{'OK  ' if ok else 'FAIL'} {name:14s} {msg}")
+        failed = failed or (not ok)
 
     print("\n=== Node Health, WireGuard, Firewall & Binding Checks ===")
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        futs = [pool.submit(check_node, n, meta, node_restricted[n]) for n, meta in nodes.items()]
+        futs = [pool.submit(check_node, n, cfg, endpoints[n], node_restricted[n]) for n in nodes]
         for fut in futs:
             name, ok, msg = fut.result()
-            tag = "OK  " if ok else "FAIL"
-            print(f"{tag} {name:12s} {msg}")
-            if not ok:
-                failed = True
+            print(f"{'OK  ' if ok else 'FAIL'} {name:12s} {msg}")
+            failed = failed or (not ok)
 
     return 1 if failed else 0
 

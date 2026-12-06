@@ -23,7 +23,7 @@ jobs:
           uv run ansible-galaxy collection install -r requirements.yml
       - name: Run lint and offline tests
         run: |
-          chmod +x scripts/tests/*.sh
+          chmod +x inventory/hosts.py scripts/tests/*.sh
           ./scripts/tests/check-code-size.sh
           uv run ansible-lint
           uv run ansible-playbook --syntax-check playbooks/bootstrap.yml playbooks/site.yml playbooks/recover.yml playbooks/clash-local.yml

@@ -16,7 +16,7 @@ services:
     environment:
       LISTEN: 127.0.0.1:45876
       DISABLE_SSH: "true"
-      HUB_URL: http://{{ nodes[cluster.leader_node].wg_ip }}:{{ services.status.port }}
+      HUB_URL: http://{{ node_endpoints[cluster.leader_node].wg_ip }}:{{ services.status.port }}
       KEY_FILE: /run/secrets/beszel_key
       TOKEN_FILE: /run/secrets/beszel_token
       DATA_DIR: /var/lib/beszel-agent
