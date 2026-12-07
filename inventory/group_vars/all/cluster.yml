@@ -61,9 +61,9 @@ nodes:
       hy2: true
   euworker_2:
     role: worker
-    provider: hostsailor-nl-2g
+    provider: servitro-de-4g
     proxy_name: euverge2
-    ram_mb: 1964
+    ram_mb: 3883
     low_resource_profile: false
     clash_priority: 5
     hy2_hop_range: "20001-21999"
