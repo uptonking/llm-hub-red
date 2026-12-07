@@ -35,6 +35,7 @@ fi
 "${PY_CMD[@]}" scripts/tests/test_schema_and_render.py
 "${PY_CMD[@]}" scripts/tests/test_ci_and_clash.py
 "${PY_CMD[@]}" scripts/tests/test_ops_and_recovery.py
+"${PY_CMD[@]}" scripts/tests/test_pigeon.py
 
 if ((CI_MODE == 0)); then
 	export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"

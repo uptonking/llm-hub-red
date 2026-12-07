@@ -24,6 +24,13 @@
           tags: [firewall, caddy, proxy, mail]
       tags: [firewall, caddy, proxy, mail]
 
+    - name: Reconcile local boot recovery script with active services
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../roles/host_base/templates/llm-hub-red-recover.sh.j2"
+        dest: /usr/local/sbin/llm-hub-red-recover
+        mode: "0700"
+      tags: [recover_script, apps, data, caddy, proxy, beszel, status, woodpecker, auther, gtea, filer, aichorouter, cpapi, cpamp, mail, aichor, pigeon]
+
     - name: Reconcile worker Caddy before leader route cutover
       ansible.builtin.include_role:
         name: caddy
