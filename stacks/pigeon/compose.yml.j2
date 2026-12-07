@@ -1,0 +1,48 @@
+name: llm-hub-red-pigeon
+services:
+  pigeon:
+    image: {{ images.pigeon }}
+    container_name: llm-hub-red-pigeon
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: {{ services.pigeon.mem_limit }}
+    cpus: "{{ services.pigeon.cpus }}"
+    pids_limit: {{ services.pigeon.pids_limit }}
+    environment:
+      TZ: {{ cluster.timezone }}
+      FLASK_ENV: production
+      SECRET_KEY: ${PIGEON_SECRET_KEY}
+      LOGIN_PASSWORD: ${PIGEON_LOGIN_PASSWORD}
+      DATABASE_PATH: /app/data/outlook_accounts.db
+      GUNICORN_THREADS: "4"
+      GUNICORN_TIMEOUT: "300"
+      IMAP_TIMEOUT: "45"
+      MAIL_FETCH_OVERALL_TIMEOUT: "120"
+      LOG_LEVEL: INFO
+      DOCKER_UPDATE_ENABLED: "false"
+    volumes:
+      - /opt/llm-hub-red/data/pigeon/data:/app/data
+{% if services.mail.enabled %}
+    extra_hosts:
+      - "{{ services.mail.subdomain }}.{{ cluster.domain }}:{{ node_endpoints[services.mail.node].wg_ip }}"
+{% endif %}
+    networks:
+      pigeon_private:
+      platform_edge:
+        aliases:
+          - pigeon
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 http://127.0.0.1:5000/login >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+networks:
+  pigeon_private:
+    name: llm-hub-red-pigeon-private
+  platform_edge:
+    name: platform_edge
+    external: true

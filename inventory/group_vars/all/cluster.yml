@@ -295,3 +295,17 @@ services:
     pids_limit: 128
     state_paths:
       - data/database.sqlite
+  pigeon:
+    enabled: true
+    kind: stack
+    tier: app
+    node: euworker_4
+    subdomain: pigeon
+    exposure: leader_proxy
+    port: 5000
+    health_path: /login
+    mem_limit: 512m
+    cpus: "0.60"
+    pids_limit: 192
+    state_paths:
+      - data/outlook_accounts.db

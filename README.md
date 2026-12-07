@@ -18,7 +18,7 @@ All inter-node traffic traverses the Kernel WireGuard mesh (`10.77.0.0/24`, UDP 
 | `euworker_1` | `synlinq-de-2g` | 1971 MiB | `euverge1` / `euverge1-hy2` (`via euworker_2` DNAT `7443`, hop `28000-29999/udp`) | Worker Caddy, Beszel Agent, `postgres` (bound strictly to `wg_ip:5432`) |
 | `euworker_2` | `servitro-de-4g` | 3883 MiB | `euverge2` (`443/tcp`), `euverge2-hy2` (`443/udp`, hop `20001-21999/udp`) + DNAT relay hub | Worker Caddy, Beszel Agent, `redis` (bound strictly to `wg_ip:6379`), `gtea` (Gitea SQLite + Authelia OIDC SSO) |
 | `euworker_3` | `nextgenwebs-nl-2g` | 1973 MiB | `euverge3` / `euverge3-hy2` (`via euworker_2` DNAT `8443`, hop `22000-23999/udp`) | Worker Caddy, Beszel Agent, `aichorouter`, `cpapi`, `cpamp`, `mail` (Stalwart Mail: direct `25,443,465,587,993,4190/tcp`) |
-| `euworker_4` | `deluxhost-nl-4g` | 3922 MiB | `euverge4` / `euverge4-hy2` (`via euworker_2` DNAT `9443`, hop `24000-25999/udp`) | Worker Caddy, Beszel Agent, `filer` (FileBrowser Quantum + Authelia OIDC), `aichor` (Paseo `v0.19.1` + bundled agent CLIs) |
+| `euworker_4` | `deluxhost-nl-4g` | 3922 MiB | `euverge4` / `euverge4-hy2` (`via euworker_2` DNAT `9443`, hop `24000-25999/udp`) | Worker Caddy, Beszel Agent, `filer` (FileBrowser Quantum + Authelia OIDC), `aichor` (Paseo `v0.19.1` + bundled agent CLIs), `pigeon` (outlookEmail + Stalwart SMTP/IMAP) |
 
 ClashX Meta sync groups EU proxies under `EU-Auto` (`url-test`) and `EU-Fallback` (`fallback`), and references only those deduplicated groups inside global auto-test pools (`Fallbackx`, `FastBack`, `自动选择`, `故障转移`) to prevent benchmark connection storms.
 
@@ -68,5 +68,5 @@ make benchmark-proxies  # Run 2500ms ClashX-Meta delay + 5MB download benchmark 
 
 ## Woodpecker CI/CD & Image Builds
 
-- `.github/workflows/aichor-image.yml` and `.github/workflows/runner-image.yml` publish digest-pinnable multi-tool container images (`llm-hub-red-aichor` and `llm-hub-red-runner`) to GHCR.
+- `.github/workflows/aichor-image.yml`, `.github/workflows/pigeon-image.yml`, and `.github/workflows/runner-image.yml` publish digest-pinnable multi-tool container images (`llm-hub-red-aichor`, `llm-hub-red-pigeon`, and `llm-hub-red-runner`) to GHCR.
 - Woodpecker CI (`https://ci.szlottery.eu.org`) runs on `euleader`, decodes SOPS/`age` inside the runner, maps `git diff` paths via `scripts/ci-select-tags.py`, and deploys changed roles/services over WireGuard.

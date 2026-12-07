@@ -151,6 +151,10 @@ def main() -> int:
     filer = ensure(sec, "filer", dict)
     ensure(filer, "admin_password", lambda: secrets.token_hex(16))
 
+    pigeon = ensure(sec, "pigeon", dict)
+    ensure(pigeon, "secret_key", lambda: secrets.token_hex(32))
+    ensure(pigeon, "login_password", lambda: secrets.token_hex(16))
+
     prx = load_sops_or_empty(PROXIES_FILE)
     proxy_nodes = ensure(prx, "proxy_secrets", dict)
     for node in nodes:

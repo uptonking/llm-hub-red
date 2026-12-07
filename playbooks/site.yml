@@ -58,7 +58,7 @@
       ansible.builtin.include_role:
         name: stack_deploy
         apply:
-          tags: [apps, auther, gtea, filer, aichorouter, cpapi, cpamp, mail, aichor]
+          tags: [apps, auther, gtea, filer, aichorouter, cpapi, cpamp, mail, aichor, pigeon]
       vars:
         stack_deploy_name: "{{ app_item }}"
       loop:
@@ -70,10 +70,11 @@
         - cpamp
         - mail
         - aichor
+        - pigeon
       loop_control:
         loop_var: app_item
       when: "'all' in ansible_run_tags or 'apps' in ansible_run_tags or app_item in ansible_run_tags"
-      tags: [apps, auther, gtea, filer, aichorouter, cpapi, cpamp, mail, aichor]
+      tags: [apps, auther, gtea, filer, aichorouter, cpapi, cpamp, mail, aichor, pigeon]
 
     - name: Deploy per-node Hysteria2 and Xray VLESS proxies
       ansible.builtin.include_role:
@@ -94,4 +95,4 @@
   gather_facts: false
   roles:
     - role: caddy
-      tags: [caddy, caddy_leader, caddy_routes, data, apps, auther, gtea, filer, aichorouter, cpapi, cpamp, mail, aichor, beszel, status, woodpecker]
+      tags: [caddy, caddy_leader, caddy_routes, data, apps, auther, gtea, filer, aichorouter, cpapi, cpamp, mail, aichor, pigeon, beszel, status, woodpecker]

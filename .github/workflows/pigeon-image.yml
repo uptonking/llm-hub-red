@@ -24,6 +24,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      DEFAULT_UPSTREAM: "ghcr.io/assast/outlookemail:v3.0.37@sha256:89078015b21036ecb07d8b44bf5a22bed09a03d8a2b19cd980a8366bcf6edcd0"
     steps:
       - uses: actions/checkout@v7
       - uses: docker/login-action@v4
@@ -39,7 +41,7 @@ jobs:
           platforms: linux/amd64
           push: true
           build-args: |
-            UPSTREAM_IMAGE=${{ inputs.upstream_image || 'ghcr.io/assast/outlookemail:v3.0.37@sha256:89078015b21036ecb07d8b44bf5a22bed09a03d8a2b19cd980a8366bcf6edcd0' }}
+            UPSTREAM_IMAGE=${{ inputs.upstream_image || env.DEFAULT_UPSTREAM }}
           tags: |
             ghcr.io/uptonking/llm-hub-red-pigeon:${{ inputs.image_tag || 'v3.0.37' }}
             ghcr.io/uptonking/llm-hub-red-pigeon:latest

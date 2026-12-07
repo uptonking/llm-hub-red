@@ -78,6 +78,7 @@ def main() -> int:
     assert ci_mod.select_tags(["stacks/aichorouter/compose.yml.j2"]) == "aichorouter,caddy_routes"
     assert ci_mod.select_tags(["stacks/postgres/compose.yml.j2"]) == "postgres"
     assert ci_mod.select_tags(["stacks/filer/compose.yml.j2"]) == "caddy_routes,filer"
+    assert ci_mod.select_tags(["stacks/pigeon/compose.yml.j2"]) == "caddy_routes,pigeon"
     assert ci_mod.select_tags(["roles/proxy/tasks/main.yml"]) == "proxy"
     assert ci_mod.select_tags(["roles/host_base/tasks/main.yml"]) == "host_base"
     assert ci_mod.select_tags(["inventory/group_vars/all/cluster.yml"]) == "all"

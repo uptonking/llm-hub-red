@@ -136,6 +136,7 @@ def main() -> int:
         "mail": {"admin_password": "p"},
         "woodpecker": {"agent_secret": "a", "github_client": "c", "github_secret": "s"},
         "aichor": {"password": "p"},
+        "pigeon": {"secret_key": "s", "login_password": "p"},
     }
     templates = list((ROOT / "stacks").glob("*/compose.yml.j2")) + list((ROOT / "roles").glob("*/templates/*compose.yml.j2"))
     for yml_tmpl in templates:
@@ -169,6 +170,28 @@ def main() -> int:
     assert "office" not in filer_cfg.get("integrations", {})
     assert alt["cluster"]["wg_subnet"] in (filer_cfg["http"].get("trustedProxies") or [])
     assert "AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET" in (ROOT / "stacks/auther/compose.yml.j2").read_text()
+
+    pigeon_compose_raw = env.from_string((ROOT / "stacks/pigeon/compose.yml.j2").read_text()).render(
+        cluster=alt["cluster"],
+        node_endpoints=dummy_ep,
+        services=alt["services"],
+        images=imgs,
+    )
+    assert f"mail.swap-test.example.org:{dummy_ep[alt['services']['mail']['node']]['wg_ip']}" in pigeon_compose_raw
+    assert "/var/run/docker.sock" not in pigeon_compose_raw
+    assert "pigeon.swap-test.example.org" in w4_caddy
+
+    sys.path.insert(0, str(ROOT / "docker/pigeon"))
+    import pigeon_smtp  # noqa: PLC0415
+
+    custom_smtp = pigeon_smtp.resolve_imap_smtp_settings(
+        {"email": "support@swap-test.example.org", "provider": "custom", "imap_host": "mail.swap-test.example.org", "imap_password": "pw"}
+    )
+    assert custom_smtp["host"] == "mail.swap-test.example.org" and custom_smtp["port"] == 465 and custom_smtp["use_ssl"] is True
+    qq_smtp = pigeon_smtp.resolve_imap_smtp_settings(
+        {"email": "123@qq.com", "provider": "qq", "imap_host": "imap.qq.com", "imap_password": "pw"}
+    )
+    assert qq_smtp["host"] == "smtp.qq.com" and qq_smtp["port"] == 465 and qq_smtp["use_ssl"] is True
 
     print("OK: schema, dynamic inventory, port conflict, domain swap, and Compose caps/healthchecks passed.")
     return 0
