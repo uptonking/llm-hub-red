@@ -73,48 +73,50 @@ def yaml_image(name: str) -> str:
     return imgs["images"][name]
 
 
-def socks5_udp_dns_probe(socks_port: int, timeout: float = 5.0) -> tuple[bool, int]:
+def socks5_udp_dns_probe(socks_port: int, timeout: float = 4.0, attempts: int = 2) -> tuple[bool, int]:
     """Verify real UDP/XUDP transport via RFC1928 SOCKS5 UDP ASSOCIATE DNS query to 1.1.1.1:53."""
-    tcp = socket.create_connection(("127.0.0.1", socks_port), timeout=timeout)
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.settimeout(timeout)
-    try:
-        tcp.sendall(b"\x05\x01\x00")
-        if tcp.recv(2) != b"\x05\x00":
-            return False, 0
-        tcp.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00")
-        hdr = tcp.recv(4)
-        if len(hdr) < 4 or hdr[1] != 0x00:
-            return False, 0
-        atyp = hdr[3]
-        if atyp == 1:
-            addr = socket.inet_ntoa(tcp.recv(4))
-        elif atyp == 3:
-            ln = tcp.recv(1)[0]
-            addr = tcp.recv(ln).decode()
-        else:
-            addr = socket.inet_ntop(socket.AF_INET6, tcp.recv(16))
-        port = struct.unpack("!H", tcp.recv(2))[0]
-        if addr in ("0.0.0.0", "::"):
-            addr = "127.0.0.1"
-        dns_q = (
-            b"\xbe\xef\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
-            b"\x07example\x03com\x00\x00\x01\x00\x01"
-        )
-        pkt = b"\x00\x00\x00\x01" + socket.inet_aton("1.1.1.1") + struct.pack("!H", 53) + dns_q
-        t0 = time.monotonic()
-        udp.sendto(pkt, (addr, port))
-        resp, _ = udp.recvfrom(2048)
-        rtt = int((time.monotonic() - t0) * 1000)
-        if len(resp) > 22 and resp[10:12] == b"\xbe\xef" and (resp[13] & 0x0F) == 0:
-            ancount = struct.unpack("!H", resp[16:18])[0]
-            return ancount >= 1, rtt
-        return False, 0
-    except Exception:
-        return False, 0
-    finally:
-        udp.close()
-        tcp.close()
+    for _ in range(max(1, attempts)):
+        tcp = socket.create_connection(("127.0.0.1", socks_port), timeout=timeout)
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp.settimeout(timeout)
+        try:
+            tcp.sendall(b"\x05\x01\x00")
+            if tcp.recv(2) != b"\x05\x00":
+                continue
+            tcp.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00")
+            hdr = tcp.recv(4)
+            if len(hdr) < 4 or hdr[1] != 0x00:
+                continue
+            atyp = hdr[3]
+            if atyp == 1:
+                addr = socket.inet_ntoa(tcp.recv(4))
+            elif atyp == 3:
+                ln = tcp.recv(1)[0]
+                addr = tcp.recv(ln).decode()
+            else:
+                addr = socket.inet_ntop(socket.AF_INET6, tcp.recv(16))
+            port = struct.unpack("!H", tcp.recv(2))[0]
+            if addr in ("0.0.0.0", "::"):
+                addr = "127.0.0.1"
+            dns_q = (
+                b"\xbe\xef\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+                b"\x07example\x03com\x00\x00\x01\x00\x01"
+            )
+            pkt = b"\x00\x00\x00\x01" + socket.inet_aton("1.1.1.1") + struct.pack("!H", 53) + dns_q
+            t0 = time.monotonic()
+            udp.sendto(pkt, (addr, port))
+            resp, _ = udp.recvfrom(2048)
+            rtt = int((time.monotonic() - t0) * 1000)
+            if len(resp) > 22 and resp[10:12] == b"\xbe\xef" and (resp[13] & 0x0F) == 0:
+                ancount = struct.unpack("!H", resp[16:18])[0]
+                if ancount >= 1:
+                    return True, rtt
+        except Exception:
+            pass
+        finally:
+            udp.close()
+            tcp.close()
+    return False, 0
 
 
 def peer_probe_hy2(hy2_proxies: list[dict[str, Any]], hosts_map: dict[str, str], check_egress: bool = False) -> None:
@@ -253,6 +255,16 @@ def _load_target_proxies(cfg_path: Path, prefix: str) -> tuple[dict[str, str], l
     return hosts_map, probe_proxies, phys_if
 
 
+def _expected_ip(proxy: dict[str, Any], hosts_map: dict[str, str]) -> str:
+    """Resolve expected public egress IP by proxy base name (works even when routed via a relay node)."""
+    name = str(proxy.get("name", ""))
+    base = name[:-4] if name.endswith("-hy2") else name
+    for fqdn, ip in hosts_map.items():
+        if fqdn.startswith(f"{base}."):
+            return ip
+    return hosts_map.get(str(proxy.get("server", "")), "")
+
+
 def verify_egress_live(mihomo_bin: str, cfg_path: Path, prefix: str) -> None:
     hosts_map, probe_proxies, _ = _load_target_proxies(cfg_path, prefix)
     listeners = [
@@ -280,7 +292,7 @@ def verify_egress_live(mihomo_bin: str, cfg_path: Path, prefix: str) -> None:
             hy2_failed_objs: list[dict[str, Any]] = []
             for idx, p in enumerate(probe_proxies):
                 port = 19120 + idx
-                expected_ip = hosts_map.get(str(p.get("server", "")), "")
+                expected_ip = _expected_ip(p, hosts_map)
                 r4 = subprocess.run(["curl", "-fsS", "--max-time", "10", "-x", f"http://127.0.0.1:{port}", "https://api64.ipify.org"], capture_output=True, text=True, check=False)
                 r6 = subprocess.run(["curl", "-fsS", "--max-time", "6", "-x", f"http://127.0.0.1:{port}", "https://api6.ipify.org"], capture_output=True, text=True, check=False)
                 ip4 = r4.stdout.strip() if r4.returncode == 0 else f"ERR({r4.returncode})"
@@ -298,7 +310,7 @@ def verify_egress_live(mihomo_bin: str, cfg_path: Path, prefix: str) -> None:
             if vless_failures:
                 raise SystemExit("VLESS TCP/XUDP verification failed:\n  " + "\n  ".join(vless_failures))
             if hy2_failed_objs:
-                print("Local UDP QUIC blocked by ISP; running peer VPS Hysteria2 egress verification...")
+                print("Running peer VPS Hysteria2 egress verification for failed local Hy2 probes...")
                 peer_probe_hy2(hy2_failed_objs, hosts_map, check_egress=True)
         finally:
             proc.terminate()
@@ -354,6 +366,20 @@ def benchmark_proxies_live(mihomo_bin: str, cfg_path: Path, prefix: str) -> None
                     rounds[name].append(int(res.get(name, 0) or 0))
                 time.sleep(0.3)
 
+            def _hit_one(pname: str) -> tuple[str, int]:
+                url = f"http://127.0.0.1:19097/proxies/{urllib.parse.quote(pname, safe='')}/delay?url={qurl}&timeout=2500"
+                try:
+                    with urllib.request.urlopen(url, timeout=4) as r:
+                        return pname, int(json.loads(r.read().decode()).get("delay", 0) or 0)
+                except Exception:
+                    return pname, 0
+
+            storm_names = [str(p["name"]) for p in probe_proxies] * 3
+            storm: dict[str, list[int]] = {str(p["name"]): [] for p in probe_proxies}
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(storm_names)) as ex:
+                for pname, dly in ex.map(_hit_one, storm_names):
+                    storm[pname].append(dly)
+
             failures: list[str] = []
             for idx, p in enumerate(probe_proxies):
                 name = str(p["name"])
@@ -365,10 +391,11 @@ def benchmark_proxies_live(mihomo_bin: str, cfg_path: Path, prefix: str) -> None
                 )
                 mbps = (float(r.stdout.strip() or "0") * 8 / 1_000_000) if r.returncode == 0 else 0.0
                 delays = rounds[name]
-                ok = any(d > 0 for d in delays) and mbps >= 2.0
-                print(f"{'OK  ' if ok else 'FAIL'} {name:16s} delays_ms={str(delays):20s} dl={mbps:6.2f} Mbps")
+                s_delays = storm[name]
+                ok = sum(1 for d in delays if d > 0) >= 2 and any(d > 0 for d in s_delays) and mbps >= 4.0
+                print(f"{'OK  ' if ok else 'FAIL'} {name:16s} delays_ms={str(delays):18s} storm_ms={str(s_delays):18s} dl={mbps:6.2f} Mbps")
                 if not ok:
-                    failures.append(f"{name}: delays={delays} dl={mbps:.2f} Mbps")
+                    failures.append(f"{name}: delays={delays} storm={s_delays} dl={mbps:.2f} Mbps")
             if failures:
                 raise SystemExit("Proxy benchmark failed:\n  " + "\n  ".join(failures))
         finally:

@@ -24,7 +24,7 @@ except ImportError:  # pragma: no cover - fallback for py3-yaml-only CI containe
     import yaml as _pyyaml
 
 from clash_probe import benchmark_proxies_live, find_mihomo, probe_proxies_live, verify_egress_live
-from sops_io import load_cluster_and_endpoints
+from sops_io import PROXIES_FILE, load_cluster_and_endpoints, load_sops_or_empty
 
 ROOT = Path(__file__).resolve().parent.parent
 SURGE_ROOT = ROOT.parent / "surge"
@@ -38,13 +38,17 @@ def inline_seq(items: list[Any]) -> Any:
     return seq
 
 
-def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[dict[str, Any]], list[str]]:
+def build_proxy_entries(
+    payload: dict[str, Any], relay_disabled_nodes: set[str] | None = None
+) -> tuple[dict[str, str], list[dict[str, Any]], list[str]]:
     cluster = payload["cluster"]
     nodes = payload["nodes"]
     endpoints = payload["node_endpoints"]
     psec = payload["proxy_secrets"]
     domain = cluster["domain"]
     pdef = cluster["proxy_defaults"]
+    fp = str(pdef.get("client_fingerprint", "firefox"))
+    disabled = relay_disabled_nodes or set()
 
     hosts_map: dict[str, str] = {}
     proxies: list[dict[str, Any]] = []
@@ -57,13 +61,20 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
         hosts_map[fqdn] = endpoints[nname]["public_ip"]
         direct_domains.append(fqdn)
 
+        relay = node.get("relay") if (node.get("relay") and nname not in disabled) else None
+        server_fqdn = fqdn
+        if relay:
+            via_name = str(relay["via"])
+            server_fqdn = f"{nodes[via_name]['proxy_name']}.{domain}"
+
         if node["proxies"].get("vless"):
+            vport = int(relay["vless_port"]) if relay else int(node.get("vless_port", pdef["vless_port"]))
             proxies.append(
                 {
                     "name": pname,
                     "type": "vless",
-                    "server": fqdn,
-                    "port": int(node.get("vless_port", pdef["vless_port"])),
+                    "server": server_fqdn,
+                    "port": vport,
                     "uuid": sec["vless_uuid"],
                     "network": "tcp",
                     "udp": True,
@@ -71,7 +82,7 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
                     "tls": True,
                     "servername": pdef["reality_servername"],
                     "flow": "xtls-rprx-vision",
-                    "client-fingerprint": "chrome",
+                    "client-fingerprint": fp,
                     "reality-opts": {"public-key": sec["reality_public_key"], "short-id": sec["reality_short_id"]},
                     "ip-version": "ipv4",
                     "tfo": False,
@@ -79,26 +90,26 @@ def build_proxy_entries(payload: dict[str, Any]) -> tuple[dict[str, str], list[d
             )
 
         if node["proxies"].get("hy2"):
-            hop_range = node.get("hy2_hop_range", pdef["hy2_hop_range"])
-            hy2_port = int(pdef["hy2_port"])
-            proxies.append(
-                {
-                    "name": f"{pname}-hy2",
-                    "type": "hysteria2",
-                    "server": fqdn,
-                    "port": hy2_port,
-                    "ports": f"{hy2_port},{hop_range}",
-                    "hop-interval": int(pdef.get("hy2_hop_interval", 45)),
-                    "password": sec["hy2_password"],
-                    "obfs": "salamander",
-                    "obfs-password": sec["hy2_obfs_password"],
-                    "alpn": inline_seq(["h3"]),
-                    "skip-cert-verify": False,
-                    "udp": True,
-                    "ip-version": "ipv4",
-                    "sni": fqdn,
-                }
-            )
+            hy2_port = int(relay["hy2_port"]) if relay else int(pdef["hy2_port"])
+            hop_range = str(relay.get("hy2_hop_range", "") if relay else node.get("hy2_hop_range", pdef["hy2_hop_range"])).strip()
+            entry: dict[str, Any] = {
+                "name": f"{pname}-hy2",
+                "type": "hysteria2",
+                "server": server_fqdn,
+                "port": hy2_port,
+                "password": sec["hy2_password"],
+                "obfs": "salamander",
+                "obfs-password": sec["hy2_obfs_password"],
+                "alpn": inline_seq(["h3"]),
+                "skip-cert-verify": False,
+                "udp": True,
+                "ip-version": "ipv4",
+                "sni": fqdn,
+            }
+            if hop_range:
+                entry["ports"] = f"{hy2_port},{hop_range}"
+                entry["hop-interval"] = int(pdef.get("hy2_hop_interval", 45))
+            proxies.append(entry)
 
     return hosts_map, proxies, direct_domains
 
@@ -189,6 +200,7 @@ def refresh_cross_cluster_relays(
             p["port"] = src["port"]
             p["uuid"] = src["uuid"]
             p["servername"] = src["servername"]
+            p["client-fingerprint"] = src["client-fingerprint"]
             p["udp"] = True
             p["packet-encoding"] = "xudp"
             p["reality-opts"] = dict(src["reality-opts"])
@@ -215,6 +227,7 @@ def update_clash_yaml(
 ) -> str:
     prefix = cluster["clash"]["proxy_prefix"]
     group_name = cluster["clash"]["group_name"]
+    auto_group_name = cluster["clash"].get("auto_group_name", "EU-Auto")
     domain = cluster["domain"]
     wg_subnet = str(cluster.get("wg_subnet") or "").strip()
     prefix_re = re.compile(rf"^{re.escape(prefix)}\d+\.")
@@ -260,31 +273,43 @@ def update_clash_yaml(
 
     groups = [
         g for g in data.setdefault("proxy-groups", [])
-        if not (isinstance(g, dict) and g.get("name") == group_name)
+        if not (isinstance(g, dict) and g.get("name") in (group_name, auto_group_name))
     ]
+    eu_auto_group = {
+        "name": auto_group_name,
+        "type": "url-test",
+        "proxies": inline_seq(priority_names),
+        "url": "https://www.gstatic.com/generate_204",
+        "interval": 300,
+        "tolerance": 25,
+        "lazy": True,
+    }
     eu_group = {
         "name": group_name,
         "type": "fallback",
         "proxies": inline_seq(priority_names + ["DIRECT"]),
-        "url": "http://cp.cloudflare.com/generate_204",
-        "interval": 180,
+        "url": "https://www.gstatic.com/generate_204",
+        "interval": 300,
+        "lazy": True,
     }
     group_idx = {g["name"]: i for i, g in enumerate(groups) if isinstance(g, dict) and "name" in g}
     if "BAY-Fallback" in group_idx:
-        groups.insert(group_idx["BAY-Fallback"] + 1, eu_group)
+        ins_g = group_idx["BAY-Fallback"] + 1
     elif "FastBack" in group_idx:
-        groups.insert(group_idx["FastBack"] + 1, eu_group)
+        ins_g = group_idx["FastBack"] + 1
     else:
-        groups.append(eu_group)
+        ins_g = len(groups)
+    groups[ins_g:ins_g] = [eu_auto_group, eu_group]
     data["proxy-groups"] = groups
 
     select_fallback_groups = {"Verge", "AI服务", "流媒体", "社交媒体", "谷歌服务", "苹果服务", "电报消息", "游戏平台"}
-    target_groups = select_fallback_groups | {"故障转移", "FastBack", "自动选择", "广告拦截"}
+    auto_global_groups = {"故障转移", "Fallbackx", "FastBack", "自动选择"}
+    target_groups = select_fallback_groups | auto_global_groups | {"广告拦截"}
     for g in groups:
         gname = g.get("name")
         if gname not in target_groups:
             continue
-        plist = [x for x in g.get("proxies", []) if x != group_name and not str(x).startswith(prefix)]
+        plist = [x for x in g.get("proxies", []) if x not in (group_name, auto_group_name) and not str(x).startswith(prefix)]
         if gname in select_fallback_groups:
             if "BAY-Fallback" in plist:
                 idx = plist.index("BAY-Fallback") + 1
@@ -292,8 +317,14 @@ def update_clash_yaml(
                 idx = plist.index("BAY-Relay") + 1
             else:
                 idx = 1 if len(plist) > 0 else 0
-            plist.insert(idx, group_name)
-        insert_list = priority_names if g.get("type") in ("fallback", "url-test") else new_names
+            plist[idx:idx] = [auto_group_name, group_name]
+            insert_list = new_names
+        elif gname in auto_global_groups:
+            # Keep one deduplicated EU group reference in global auto/fallback pools to prevent ClashX Meta benchmark storms.
+            insert_list = [auto_group_name] if g.get("type") == "url-test" else [group_name]
+        else:
+            insert_list = new_names
+
         bay_member_last = max((i for i, x in enumerate(plist) if str(x).startswith("bayverge")), default=-1)
         if bay_member_last >= 0:
             pos = bay_member_last + 1
@@ -363,6 +394,7 @@ def main() -> int:
     parser.add_argument("--probe-only", action="store_true")
     parser.add_argument("--verify-egress", action="store_true")
     parser.add_argument("--benchmark", action="store_true")
+    parser.add_argument("--from-sops", action="store_true")
     args = parser.parse_args()
 
     mihomo_bin = find_mihomo()
@@ -375,9 +407,27 @@ def main() -> int:
             benchmark_proxies_live(mihomo_bin, Path(args.config), prefix)
         return 0
 
-    payload = json.load(sys.stdin)
+    if args.from_sops:
+        cfg, eps = load_cluster_and_endpoints()
+        psec = (load_sops_or_empty(PROXIES_FILE).get("proxy_secrets") or {})
+        payload = {"cluster": cfg["cluster"], "nodes": cfg["nodes"], "node_endpoints": eps, "proxy_secrets": psec}
+    else:
+        payload = json.load(sys.stdin)
     hosts_map, proxies, direct_domains = build_proxy_entries(payload)
-    locally_reachable = probe_proxies_live(mihomo_bin, hosts_map, proxies)
+    try:
+        locally_reachable = probe_proxies_live(mihomo_bin, hosts_map, proxies)
+    except Exception as exc:
+        relayed = {
+            nname: node["proxy_name"]
+            for nname, node in payload["nodes"].items()
+            if node.get("relay")
+        }
+        failed_relays = {n for n, pn in relayed.items() if pn in str(exc)}
+        if not failed_relays:
+            raise
+        print(f"WARN: relay probe failed ({sorted(failed_relays)}); falling back to direct endpoints...", file=sys.stderr)
+        hosts_map, proxies, direct_domains = build_proxy_entries(payload, relay_disabled_nodes=failed_relays)
+        locally_reachable = probe_proxies_live(mihomo_bin, hosts_map, proxies)
     priority_names = build_priority_names(payload, proxies, locally_reachable=locally_reachable)
     if args.probe_only:
         print("PROBE ONLY SUCCEEDED")

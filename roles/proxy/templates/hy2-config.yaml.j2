@@ -11,7 +11,7 @@ obfs:
     password: {{ proxy_sec.hy2_obfs_password }}
 congestion:
   type: bbr
-  bbrProfile: standard
+  bbrProfile: aggressive
 ignoreClientBandwidth: true
 quic:
   initStreamReceiveWindow: {{ 8388608 if proxy_node.low_resource_profile | default(false) else 16777216 }}
@@ -19,7 +19,7 @@ quic:
   initConnReceiveWindow: {{ 20971520 if proxy_node.low_resource_profile | default(false) else 41943040 }}
   maxConnReceiveWindow: {{ 20971520 if proxy_node.low_resource_profile | default(false) else 41943040 }}
   maxIdleTimeout: 120s
-  disablePathMTUDiscovery: true
+  disablePathMTUDiscovery: false
 resolver:
   type: udp
   udp:

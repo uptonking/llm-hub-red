@@ -221,6 +221,12 @@ def check_node(
         proxy_checks += (
             f"ss -tlnH '( sport = :{vless_port} )' | grep -q . || {{ echo 'MISSING_VLESS:{vless_port}'; exit 1; }};"
             f"[ \"$(docker inspect -f '{{{{.Config.User}}}}' {cname}-proxy-vless)\" = '{proxy_gid}:{proxy_gid}' ] || {{ echo 'BAD_VLESS_GID'; exit 1; }};"
+            f"! docker logs --tail 25 {cname}-proxy-vless 2>&1 | grep -q 'Choosing apple' || {{ echo 'BAD_REALITY_SNI'; exit 1; }};"
+        )
+    if any((nd.get("relay") or {}).get("via") == node for nd in cluster_cfg["nodes"].values()):
+        proxy_checks += (
+            f"iptables -t nat -S PREROUTING | grep -q '{cname}-mesh-relay' || {{ echo 'MISSING_RELAY_DNAT'; exit 1; }};"
+            f"iptables -t nat -S POSTROUTING | grep -q '{cname}-mesh-relay' || {{ echo 'MISSING_RELAY_MASQ'; exit 1; }};"
         )
     if node_proxies.get("hy2"):
         proxy_checks += (

@@ -112,6 +112,14 @@
         port: "{{ proxy_vless_port }}"
         timeout: 30
 
+    - name: Pre-warm Xray Reality TLS template cache
+      ansible.builtin.shell: |
+        timeout 8 openssl s_client -connect 127.0.0.1:{{ proxy_vless_port }} \
+          -servername {{ cluster.proxy_defaults.reality_servername }} -tls1_3 </dev/null >/dev/null 2>&1 || true
+      args:
+        executable: /bin/bash
+      changed_when: false
+
 - name: Stop proxy-hy2 when disabled
   when: not (proxy_node.proxies.hy2 | default(false))
   block:

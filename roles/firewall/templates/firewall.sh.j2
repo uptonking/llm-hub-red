@@ -50,6 +50,14 @@ if [[ "$POLICY_HASH" != "$UFW_CURRENT_HASH" ]] || ! ufw status | grep -q '^Statu
 			ufw allow "$p" comment 'Direct service' >/dev/null
 		done
 	fi
+	if [[ -n "${RELAY_SPECS:-}" ]]; then
+		IFS=',' read -r -a rspecs <<<"$RELAY_SPECS"
+		for spec in "${rspecs[@]}"; do
+			[[ -n "$spec" ]] || continue
+			IFS=':' read -r rproto rlport _ _ <<<"$spec"
+			ufw allow "${rlport//-/:}/${rproto}" comment 'Mesh relay' >/dev/null
+		done
+	fi
 
 	if [[ "$IS_LEADER" == "true" ]]; then
 		IFS=',' read -r -a cidrs4 <<<"$CF_IPV4_CIDRS"
@@ -79,6 +87,32 @@ done
 if [[ -n "$HY2_PORT" && -n "$HY2_HOP_RANGE" ]]; then
 	iptables -t nat -I PREROUTING 1 -i "$PUB_IF" -m addrtype --dst-type LOCAL -p udp --dport "$HY2_HOP_RANGE" \
 		-m comment --comment "$HY2_COMMENT" -j REDIRECT --to-ports "$HY2_PORT"
+fi
+
+# Zero-copy kernel DNAT + MASQUERADE intra-EU mesh relay for nodes with poor ISP return routes
+RELAY_COMMENT="${CLUSTER_NAME}-mesh-relay"
+for tbl_chain in PREROUTING POSTROUTING; do
+	while iptables -t nat -S "$tbl_chain" | grep -q "$RELAY_COMMENT"; do
+		rule="$(iptables -t nat -S "$tbl_chain" | grep "$RELAY_COMMENT" | head -n1 | sed 's/^-A /-D /')"
+		# shellcheck disable=SC2086
+		iptables -t nat $rule || break
+	done
+done
+if [[ -n "${RELAY_SPECS:-}" ]]; then
+	seen_post_relays=" "
+	IFS=',' read -r -a rspecs <<<"$RELAY_SPECS"
+	for spec in "${rspecs[@]}"; do
+		[[ -n "$spec" ]] || continue
+		IFS=':' read -r rproto rlport rdst rdport <<<"$spec"
+		iptables -t nat -I PREROUTING 1 -i "$PUB_IF" -m addrtype --dst-type LOCAL -p "$rproto" --dport "${rlport//-/:}" \
+			-m comment --comment "$RELAY_COMMENT" -j DNAT --to-destination "${rdst}:${rdport}"
+		tkey="${rproto}:${rdst}:${rdport}"
+		if [[ "$seen_post_relays" != *" ${tkey} "* ]]; then
+			seen_post_relays+="${tkey} "
+			iptables -t nat -I POSTROUTING 1 -o "$PUB_IF" -d "$rdst" -p "$rproto" --dport "$rdport" \
+				-m conntrack --ctstate DNAT -m comment --comment "$RELAY_COMMENT" -j MASQUERADE
+		fi
+	done
 fi
 
 # Kernel-level isolation: prevent proxy containers (PROXY_GID) from initiating connections to wg0 or local host services
@@ -120,6 +154,20 @@ enforce_docker_user() {
 	done
 	"$ipt" -N "$chain" 2>/dev/null || true
 	"$ipt" -F "$chain"
+	if [[ "$ipt" == "iptables" && -n "${RELAY_SPECS:-}" ]]; then
+		local seen_fwd=" "
+		local -a rspecs=()
+		IFS=',' read -r -a rspecs <<<"$RELAY_SPECS"
+		for spec in "${rspecs[@]}"; do
+			[[ -n "$spec" ]] || continue
+			IFS=':' read -r rproto _ rdst rdport <<<"$spec"
+			local tkey="${rproto}:${rdst}:${rdport}"
+			[[ "$seen_fwd" == *" ${tkey} "* ]] && continue
+			seen_fwd+="${tkey} "
+			"$ipt" -A "$chain" -i "$pub_if" -o "$pub_if" -d "$rdst" -p "$rproto" --dport "$rdport" -m conntrack --ctstate DNAT -j ACCEPT
+			"$ipt" -A "$chain" -i "$pub_if" -o "$pub_if" -s "$rdst" -p "$rproto" --sport "$rdport" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+		done
+	fi
 	"$ipt" -A "$chain" -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 	"$ipt" -A "$chain" -i "$WG_IF" -j RETURN
 	"$ipt" -A "$chain" -o "$WG_IF" -j RETURN

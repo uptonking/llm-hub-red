@@ -12,7 +12,8 @@
     },
     "servers": [
       "1.1.1.1",
-      "8.8.4.4"
+      "1.0.0.1",
+      "8.8.8.8"
     ],
     "disableFallbackIfMatch": true,
     "queryStrategy": "UseIPv4",
@@ -24,11 +25,11 @@
   "policy": {
     "levels": {
       "0": {
-        "handshake": 8,
+        "handshake": 10,
         "connIdle": 300,
         "uplinkOnly": 2,
         "downlinkOnly": 5,
-        "bufferSize": {{ 1024 if proxy_node.low_resource_profile | default(false) else 2048 }}
+        "bufferSize": {{ 1024 if proxy_node.low_resource_profile | default(false) else 4096 }}
       }
     }
   },
@@ -79,7 +80,7 @@
       "protocol": "freedom",
       "tag": "direct",
       "settings": {
-        "domainStrategy": "ForceIPv4"
+        "domainStrategy": "UseIPv4"
       },
       "streamSettings": {
         "sockopt": {

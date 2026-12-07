@@ -39,8 +39,8 @@ def main() -> int:
         )
     )
     assert hy2_out["obfs"]["type"] == "salamander"
-    assert hy2_out["congestion"]["bbrProfile"] == "standard"
-    assert hy2_out["quic"]["disablePathMTUDiscovery"] is True
+    assert hy2_out["congestion"]["bbrProfile"] == "aggressive"
+    assert hy2_out["quic"]["disablePathMTUDiscovery"] is False
     assert hy2_out["outbounds"][0]["direct"]["fastOpen"] is True
     assert hy2_out["outbounds"][0]["direct"]["mode"] == 4
     assert "reject(10.0.0.0/8)" in hy2_out["acl"]["inline"]
@@ -52,14 +52,15 @@ def main() -> int:
         proxy_sec={"vless_uuid": "uuid", "reality_private_key": "pk", "reality_short_id": "sid"},
     )
     vless_out = json.loads(vless_raw)
-    assert "yahoo.com" not in vless_raw
+    assert "yahoo.com" not in vless_raw and "apple.com" not in vless_raw
     assert vless_out["log"]["access"] == "none"
     assert vless_out["inbounds"][0]["port"] == 8443
-    assert vless_out["inbounds"][0]["streamSettings"]["realitySettings"]["serverNames"][0] == "www.apple.com"
+    assert vless_out["inbounds"][0]["streamSettings"]["realitySettings"]["serverNames"][0] == "www.amd.com"
     assert vless_out["inbounds"][0]["streamSettings"]["sockopt"]["tcpFastOpen"] is True
+    assert vless_out["outbounds"][0]["settings"]["domainStrategy"] == "UseIPv4"
     assert vless_out["dns"]["queryStrategy"] == "UseIPv4"
     assert vless_out["dns"]["serveStale"] is True
-    assert vless_out["policy"]["levels"]["0"]["handshake"] >= 8
+    assert vless_out["policy"]["levels"]["0"]["handshake"] >= 10
     assert vless_out["routing"]["domainStrategy"] == "IPIfNonMatch"
     assert "::/0" in vless_out["routing"]["rules"][0]["ip"]
 
@@ -93,12 +94,17 @@ def main() -> int:
     priority_names = clash_mod.build_priority_names(payload, proxies)
     by_name_new = {p["name"]: p for p in proxies}
     assert len(hosts_map) == 5 and len(proxies) == 10 and len(direct_domains) == 5
-    assert by_name_new["euverge0"]["port"] == 8443
-    assert by_name_new["euverge1"]["port"] == 443
-    assert by_name_new["euverge2"]["port"] == 443
-    assert by_name_new["euverge3"]["port"] == 8443
-    assert by_name_new["euverge4"]["port"] == 443
-    assert priority_names.index("euverge3-hy2") < priority_names.index("euverge0") < priority_names.index("euverge4-hy2") < priority_names.index("euverge4")
+    assert by_name_new["euverge0"]["port"] == 6443 and by_name_new["euverge0"]["server"] == "euverge2.szlottery.eu.org"
+    assert by_name_new["euverge0"]["client-fingerprint"] == "firefox"
+    assert by_name_new["euverge0-hy2"]["sni"] == "euverge0.szlottery.eu.org"
+    assert by_name_new["euverge1"]["port"] == 7443 and by_name_new["euverge1"]["server"] == "euverge2.szlottery.eu.org"
+    assert by_name_new["euverge2"]["port"] == 443 and by_name_new["euverge2"]["server"] == "euverge2.szlottery.eu.org"
+    assert by_name_new["euverge3"]["port"] == 8443 and by_name_new["euverge3"]["server"] == "euverge2.szlottery.eu.org"
+    assert by_name_new["euverge3-hy2"]["port"] == 8443 and by_name_new["euverge3-hy2"]["server"] == "euverge2.szlottery.eu.org"
+    assert by_name_new["euverge3-hy2"]["sni"] == "euverge3.szlottery.eu.org"
+    assert by_name_new["euverge4"]["port"] == 9443 and by_name_new["euverge4"]["server"] == "euverge2.szlottery.eu.org"
+    assert by_name_new["euverge4-hy2"]["port"] == 9443 and by_name_new["euverge4-hy2"]["sni"] == "euverge4.szlottery.eu.org"
+    assert priority_names.index("euverge2-hy2") < priority_names.index("euverge3-hy2") < priority_names.index("euverge4-hy2") < priority_names.index("euverge0-hy2") < priority_names.index("euverge1-hy2")
     assert all("udp-mtu" not in p for p in proxies)
 
     with tempfile.TemporaryDirectory() as td:
@@ -112,6 +118,8 @@ def main() -> int:
             ],
             "proxy-groups": [
                 {"name": "Verge", "type": "select", "proxies": ["BAY-Relay", "BAY-Fallback", "bayverge0", "DIRECT"]},
+                {"name": "Fallbackx", "type": "fallback", "proxies": ["bayverge0-hy2", "euverge0-hy2", "DIRECT"]},
+                {"name": "自动选择", "type": "url-test", "proxies": ["bayverge0-hy2", "euverge0", "DIRECT"]},
                 {"name": "BAY-Fallback", "type": "fallback", "proxies": ["bayverge0-hy2", "DIRECT"]},
                 {"name": "故障转移", "type": "fallback", "proxies": ["bayverge0-hy2", "DIRECT"]},
             ],
@@ -130,12 +138,14 @@ def main() -> int:
         pnames = [p["name"] for p in updated["proxies"]]
         assert pnames.index("bayverge0-hy2") < pnames.index("euverge0")
         gnames = [g["name"] for g in updated["proxy-groups"]]
-        assert gnames.index("BAY-Fallback") < gnames.index("EU-Fallback")
+        assert gnames.index("BAY-Fallback") < gnames.index("EU-Auto") < gnames.index("EU-Fallback")
         by_group = {g["name"]: g["proxies"] for g in updated["proxy-groups"]}
-        assert by_group["Verge"].index("BAY-Fallback") < by_group["Verge"].index("EU-Fallback")
+        assert by_group["Verge"].index("BAY-Fallback") < by_group["Verge"].index("EU-Auto") < by_group["Verge"].index("EU-Fallback")
         assert by_group["Verge"].index("bayverge0") < by_group["Verge"].index("euverge0") < by_group["Verge"].index("DIRECT")
-        assert by_group["EU-Fallback"][0] == "euverge0-hy2"
-        assert by_group["EU-Fallback"].index("euverge4") > by_group["EU-Fallback"].index("euverge3")
+        assert "EU-Fallback" in by_group["Fallbackx"] and "euverge0-hy2" not in by_group["Fallbackx"]
+        assert "EU-Auto" in by_group["自动选择"] and "euverge0" not in by_group["自动选择"]
+        assert by_group["EU-Fallback"][0] == "euverge2-hy2"
+        assert by_group["EU-Auto"][0] == "euverge2-hy2"
         rules = updated["rules"]
         for ep in dummy_ep.values():
             assert rules.count(f"IP-CIDR,{ep['public_ip']}/32,DIRECT,no-resolve") == 1

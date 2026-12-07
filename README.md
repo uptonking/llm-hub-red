@@ -12,13 +12,15 @@ Ansible + `uv` + SOPS/`age` + WireGuard + Docker Compose v2 + Woodpecker CI/CD i
 
 All inter-node traffic traverses the Kernel WireGuard mesh (`10.77.0.0/24`, UDP `20000`, `MTU 1280` with TCP MSS clamping). Public HTTPS ingress terminates on Cloudflare -> `euleader` Caddy (`h1`/`h2`, IPv4 + IPv6 `DOCKER-USER` & UFW edge filtering) -> per-node services, while direct proxy and mail ports are exposed on the owning nodes.
 
-| Node | Provider Profile | RAM | Direct Proxies & Ports | Services (`*.szlottery.eu.org`) |
+| Node | Provider Profile | RAM | Proxies & Ports (`Clash` Ingress) | Services (`*.szlottery.eu.org`) |
 | :--- | :--- | :--- | :--- | :--- |
-| `euleader` | `eugamehost-uk-1g` | 929 MiB | `euverge0` (VLESS `8443/tcp`), `euverge0-hy2` (`443/udp`, hop `20001-20022/udp`) | Edge Caddy (`80/443`), `status` (Beszel Hub/Agent), `auther` (Authelia OIDC), `woodpecker` (`ci`, Server + Agent) |
-| `euworker_1` | `synlinq-de-2g` | 1971 MiB | `euverge1` (`443/tcp`), `euverge1-hy2` (`443/udp`, hop `20001-30000/udp`) | Worker Caddy, Beszel Agent, `postgres` (bound strictly to `wg_ip:5432`) |
-| `euworker_2` | `hostsailor-nl-2g` | 1964 MiB | `euverge2` (`443/tcp`), `euverge2-hy2` (`443/udp`, hop `20001-30000/udp`) | Worker Caddy, Beszel Agent, `redis` (bound strictly to `wg_ip:6379`), `gtea` (Gitea SQLite + Authelia OIDC SSO) |
-| `euworker_3` | `nextgenwebs-nl-2g` | 1973 MiB | `euverge3` (`8443/tcp`), `euverge3-hy2` (`443/udp`, hop `20001-30000/udp`) | Worker Caddy, Beszel Agent, `aichorouter`, `cpapi`, `cpamp`, `mail` (Stalwart Mail: direct `25,443,465,587,993,4190/tcp`) |
-| `euworker_4` | `deluxhost-nl-4g` | 3922 MiB | `euverge4` (`443/tcp`), `euverge4-hy2` (`443/udp`, hop `20001-30000/udp`) | Worker Caddy, Beszel Agent, `filer` (FileBrowser Quantum + Authelia OIDC), `aichor` (Paseo `v0.19.1` + bundled agent CLIs) |
+| `euleader` | `eugamehost-uk-1g` | 929 MiB | `euverge0` / `euverge0-hy2` (`via euworker_2` DNAT `6443`, hop `26000-27999/udp`) | Edge Caddy (`80/443`), `status` (Beszel Hub/Agent), `auther` (Authelia OIDC), `woodpecker` (`ci`, Server + Agent) |
+| `euworker_1` | `synlinq-de-2g` | 1971 MiB | `euverge1` / `euverge1-hy2` (`via euworker_2` DNAT `7443`, hop `28000-29999/udp`) | Worker Caddy, Beszel Agent, `postgres` (bound strictly to `wg_ip:5432`) |
+| `euworker_2` | `hostsailor-nl-2g` | 1964 MiB | `euverge2` (`443/tcp`), `euverge2-hy2` (`443/udp`, hop `20001-21999/udp`) + DNAT relay hub | Worker Caddy, Beszel Agent, `redis` (bound strictly to `wg_ip:6379`), `gtea` (Gitea SQLite + Authelia OIDC SSO) |
+| `euworker_3` | `nextgenwebs-nl-2g` | 1973 MiB | `euverge3` / `euverge3-hy2` (`via euworker_2` DNAT `8443`, hop `22000-23999/udp`) | Worker Caddy, Beszel Agent, `aichorouter`, `cpapi`, `cpamp`, `mail` (Stalwart Mail: direct `25,443,465,587,993,4190/tcp`) |
+| `euworker_4` | `deluxhost-nl-4g` | 3922 MiB | `euverge4` / `euverge4-hy2` (`via euworker_2` DNAT `9443`, hop `24000-25999/udp`) | Worker Caddy, Beszel Agent, `filer` (FileBrowser Quantum + Authelia OIDC), `aichor` (Paseo `v0.19.1` + bundled agent CLIs) |
+
+ClashX Meta sync groups EU proxies under `EU-Auto` (`url-test`) and `EU-Fallback` (`fallback`), and references only those deduplicated groups inside global auto-test pools (`Fallbackx`, `FastBack`, `自动选择`, `故障转移`) to prevent benchmark connection storms.
 
 ## Operational Guardrails
 

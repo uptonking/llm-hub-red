@@ -34,6 +34,7 @@ def main() -> int:
 
     pdef = cfg["cluster"]["proxy_defaults"]
     wg_port = int(cfg["cluster"]["wg_port"])
+    hy2_port = int(pdef["hy2_port"])
     for nname, nd in nodes.items():
         vport = int(nd.get("vless_port", pdef["vless_port"]))
         hop_lo, hop_hi = (int(x) for x in str(nd.get("hy2_hop_range", pdef["hy2_hop_range"])).split("-"))
@@ -45,6 +46,34 @@ def main() -> int:
             for sname, svc in cfg["services"].items():
                 if svc.get("enabled") and svc.get("node") == nname and "443/tcp" in (svc.get("direct_ports") or []):
                     raise AssertionError(f"{nname} VLESS 443/tcp conflicts with {sname} direct_ports")
+
+        rel = nd.get("relay") or {}
+        if rel:
+            via = rel["via"]
+            assert via in nodes and via != nname, f"{nname} invalid relay via={via}"
+            via_nd = nodes[via]
+            via_vport = int(via_nd.get("vless_port", pdef["vless_port"]))
+            via_lo, via_hi = (int(x) for x in str(via_nd.get("hy2_hop_range", pdef["hy2_hop_range"])).split("-"))
+            rv = int(rel["vless_port"])
+            rh = int(rel["hy2_port"])
+            assert rv not in (wg_port, via_vport) and not (via_lo <= rv <= via_hi), f"{nname} relay vless_port {rv} collides on {via}"
+            assert rh not in (wg_port, hy2_port) and not (via_lo <= rh <= via_hi), f"{nname} relay hy2_port {rh} collides on {via}"
+            r_lo, r_hi = (int(x) for x in str(rel["hy2_hop_range"]).split("-"))
+            assert 1024 < r_lo <= r_hi < 32768 and (r_hi < via_lo or r_lo > via_hi), f"{nname} relay hop_range overlaps {via}"
+
+    # Verify pairwise disjointness across all relays sharing a hub node
+    relays_by_via: dict[str, list[tuple[str, int, int, int, int]]] = {}
+    for nname, nd in nodes.items():
+        rel = nd.get("relay") or {}
+        if rel:
+            r_lo, r_hi = (int(x) for x in str(rel["hy2_hop_range"]).split("-"))
+            relays_by_via.setdefault(rel["via"], []).append((nname, int(rel["vless_port"]), int(rel["hy2_port"]), r_lo, r_hi))
+    for via, items in relays_by_via.items():
+        assert len({x[1] for x in items}) == len(items), f"duplicate relay vless_port on {via}"
+        assert len({x[2] for x in items}) == len(items), f"duplicate relay hy2_port on {via}"
+        ranges = sorted((x[3], x[4], x[0]) for x in items)
+        for i in range(len(ranges) - 1):
+            assert ranges[i][1] < ranges[i + 1][0], f"overlapping relay hop ranges on {via}: {ranges[i]} vs {ranges[i + 1]}"
 
     seen_subs: set[str] = set()
     for sname, svc in cfg["services"].items():

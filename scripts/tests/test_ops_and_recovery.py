@@ -88,6 +88,7 @@ def test_rendered_bash_templates() -> None:
     cfg = yaml.safe_load((ROOT / "inventory/group_vars/all/cluster.yml").read_text())
     env = jinja2.Environment()
     env.filters["dict2items"] = lambda d: [{"key": k, "value": v} for k, v in d.items()]
+    env.filters["extract"] = lambda k, m: m[k]
     rendered_map: dict[str, str] = {}
     for tmpl_rel in (
         "roles/host_base/templates/llm-hub-red-recover.sh.j2",
@@ -114,6 +115,27 @@ def test_rendered_bash_templates() -> None:
 
     fw_rendered = rendered_map["roles/firewall/templates/firewall.sh.j2"]
     assert "--gid-owner" in fw_rendered and "--dst-type LOCAL" in fw_rendered
+    assert "DNAT --to-destination" in fw_rendered and "--ctstate DNAT -j ACCEPT" in fw_rendered
+
+    ep_dummy = {n: {"public_ip": f"203.0.113.{10 + i}", "wg_ip": f"10.77.0.{10 + i}"} for i, n in enumerate(cfg["nodes"])}
+    cf_cfg = yaml.safe_load((ROOT / "inventory/group_vars/all/cloudflare.yml").read_text())
+    env_rendered = env.from_string((ROOT / "roles/firewall/templates/firewall-policy.env.j2").read_text()).render(
+        inventory_hostname="euworker_2",
+        cluster=cfg["cluster"],
+        nodes=cfg["nodes"],
+        node_endpoints=ep_dummy,
+        services=cfg["services"],
+        cloudflare_ipv4_ranges=cf_cfg["cloudflare_ipv4_ranges"],
+        cloudflare_ipv6_ranges=cf_cfg["cloudflare_ipv6_ranges"],
+    )
+    assert "tcp:6443:203.0.113.10:8443" in env_rendered
+    assert "udp:26000-27999:203.0.113.10:443" in env_rendered
+    assert "tcp:7443:203.0.113.11:443" in env_rendered
+    assert "udp:28000-29999:203.0.113.11:443" in env_rendered
+    assert "tcp:8443:203.0.113.13:8443" in env_rendered
+    assert "udp:22000-23999:203.0.113.13:443" in env_rendered
+    assert "tcp:9443:203.0.113.14:443" in env_rendered
+    assert "udp:24000-25999:203.0.113.14:443" in env_rendered
 
     cert_sync_rendered = rendered_map["roles/host_base/templates/llm-hub-red-cert-sync.sh.j2"]
     assert "szlottery.eu.org" in cert_sync_rendered

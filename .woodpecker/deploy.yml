@@ -15,7 +15,7 @@ clone:
 
 steps:
   - name: deploy
-    image: ghcr.io/uptonking/llm-hub-red-runner:latest@sha256:299e4d6b6051440aca427db6b0844dc50ad915a839ac26b0781f08673a5729d5
+    image: ghcr.io/uptonking/llm-hub-red-runner:latest@sha256:8ff9c60dfc322fead684b6693ae1e2cdb7fa2c2d6584b55c5481e4811a333c60
     environment:
       CI: woodpecker
       SOPS_AGE_KEY_FILE: /run/ci-secrets/age.key

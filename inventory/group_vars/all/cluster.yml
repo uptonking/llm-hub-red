@@ -13,17 +13,18 @@ cluster:
   clash:
     proxy_prefix: euverge
     group_name: EU-Fallback
+    auto_group_name: EU-Auto
   proxy_defaults:
     hy2_port: 443
     hy2_hop_range: "20001-30000"
     hy2_hop_interval: 45
     vless_port: 443
     proxy_gid: 65532
-    reality_servername: www.apple.com
-    reality_dest: www.apple.com:443
+    client_fingerprint: firefox
+    reality_servername: www.amd.com
+    reality_dest: www.amd.com:443
     reality_alt_names:
-      - itunes.apple.com
-      - images.apple.com
+      - www.booking.com
 
 nodes:
   euleader:
@@ -32,8 +33,14 @@ nodes:
     proxy_name: euverge0
     ram_mb: 929
     low_resource_profile: true
+    clash_priority: 20
     vless_port: 8443
     hy2_hop_range: "20001-20022"
+    relay:
+      via: euworker_2
+      vless_port: 6443
+      hy2_port: 6443
+      hy2_hop_range: "26000-27999"
     proxies:
       vless: true
       hy2: true
@@ -43,6 +50,12 @@ nodes:
     proxy_name: euverge1
     ram_mb: 1971
     low_resource_profile: false
+    clash_priority: 25
+    relay:
+      via: euworker_2
+      vless_port: 7443
+      hy2_port: 7443
+      hy2_hop_range: "28000-29999"
     proxies:
       vless: true
       hy2: true
@@ -52,6 +65,8 @@ nodes:
     proxy_name: euverge2
     ram_mb: 1964
     low_resource_profile: false
+    clash_priority: 5
+    hy2_hop_range: "20001-21999"
     proxies:
       vless: true
       hy2: true
@@ -61,7 +76,13 @@ nodes:
     proxy_name: euverge3
     ram_mb: 1973
     low_resource_profile: false
+    clash_priority: 10
     vless_port: 8443
+    relay:
+      via: euworker_2
+      vless_port: 8443
+      hy2_port: 8443
+      hy2_hop_range: "22000-23999"
     proxies:
       vless: true
       hy2: true
@@ -71,7 +92,12 @@ nodes:
     proxy_name: euverge4
     ram_mb: 3922
     low_resource_profile: false
-    clash_priority: 90
+    clash_priority: 15
+    relay:
+      via: euworker_2
+      vless_port: 9443
+      hy2_port: 9443
+      hy2_hop_range: "24000-25999"
     proxies:
       vless: true
       hy2: true
