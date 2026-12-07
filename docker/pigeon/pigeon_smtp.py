@@ -2,16 +2,21 @@
 """SMTP direct-compose and Sent-folder APPEND support for IMAP accounts in pigeon."""
 from __future__ import annotations
 
+import contextlib
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 import imaplib
+import logging
 import os
 import smtplib
 import ssl
 import time
 from typing import Any, Callable, Dict, Optional, Tuple
 
+LOGGER = logging.getLogger(__name__)
+
 SMTP_PROVIDER_PRESETS: Dict[str, Tuple[str, int, bool, bool]] = {
+    'icloud': ('smtp.mail.me.com', 587, False, True),
     'qq': ('smtp.qq.com', 465, True, False),
     'gmail': ('smtp.gmail.com', 465, True, False),
     '163': ('smtp.163.com', 465, True, False),
@@ -82,7 +87,7 @@ def append_to_sent_folder(
     create_imap_connection_fn: Optional[Callable[..., Any]] = None,
     proxy_url: str = '',
 ) -> bool:
-    """Best-effort copy of the sent message into the IMAP Sent mailbox."""
+    """Best-effort copy of the sent message into the IMAP Sent mailbox (bounded to 15s)."""
     email_addr = str(account.get('email') or '').strip()
     imap_host = str(account.get('imap_host') or '').strip()
     imap_port = int(account.get('imap_port') or 993)
@@ -95,7 +100,11 @@ def append_to_sent_folder(
         if create_imap_connection_fn is not None:
             conn = create_imap_connection_fn(imap_host, imap_port, proxy_url)
         else:
-            conn = imaplib.IMAP4_SSL(imap_host, imap_port, timeout=20)
+            conn = imaplib.IMAP4_SSL(imap_host, imap_port, timeout=15)
+        sock = getattr(conn, 'sock', None)
+        if sock is not None:
+            cur_timeout = sock.gettimeout()
+            sock.settimeout(min(cur_timeout, 15) if cur_timeout is not None else 15)
         conn.login(email_addr, password)
         date_flag = imaplib.Time2Internaldate(time.time())
         for folder in SENT_FOLDER_CANDIDATES:
@@ -105,8 +114,10 @@ def append_to_sent_folder(
                     return True
             except Exception:
                 continue
+        LOGGER.warning('[pigeon-smtp] Sent folder APPEND skipped for %s (no matching Sent mailbox)', email_addr)
         return False
-    except Exception:
+    except Exception as exc:
+        LOGGER.warning('[pigeon-smtp] Sent folder APPEND failed for %s: %s', email_addr, type(exc).__name__)
         return False
     finally:
         if conn is not None:
@@ -125,6 +136,7 @@ def send_imap_account_smtp_mail(
     normalize_payload_fn: Callable[[Any, Any, Any], Tuple[Optional[Dict[str, Any]], str]],
     build_error_fn: Callable[..., Dict[str, Any]],
     create_imap_connection_fn: Optional[Callable[..., Any]] = None,
+    proxy_socket_context_fn: Optional[Callable[[str], Any]] = None,
     proxy_url: str = '',
 ) -> Tuple[Dict[str, Any], int]:
     """Send a plain-text email for an active IMAP account via authenticated SMTP."""
@@ -152,27 +164,34 @@ def send_imap_account_smtp_mail(
     raw_bytes = msg.as_bytes()
 
     ctx = ssl.create_default_context()
+    sock_ctx = proxy_socket_context_fn(proxy_url) if (proxy_socket_context_fn and proxy_url) else contextlib.nullcontext()
     try:
-        if smtp_cfg['use_ssl']:
-            with smtplib.SMTP_SSL(smtp_cfg['host'], smtp_cfg['port'], timeout=30, context=ctx) as client:
-                client.login(smtp_cfg['username'], smtp_cfg['password'])
-                client.send_message(msg)
-        else:
-            with smtplib.SMTP(smtp_cfg['host'], smtp_cfg['port'], timeout=30) as client:
-                client.ehlo()
-                if smtp_cfg['use_tls']:
-                    client.starttls(context=ctx)
+        with sock_ctx:
+            if smtp_cfg['use_ssl']:
+                with smtplib.SMTP_SSL(smtp_cfg['host'], smtp_cfg['port'], timeout=30, context=ctx) as client:
+                    client.login(smtp_cfg['username'], smtp_cfg['password'])
+                    client.send_message(msg)
+            else:
+                with smtplib.SMTP(smtp_cfg['host'], smtp_cfg['port'], timeout=30) as client:
                     client.ehlo()
-                client.login(smtp_cfg['username'], smtp_cfg['password'])
-                client.send_message(msg)
+                    if smtp_cfg['use_tls']:
+                        client.starttls(context=ctx)
+                        client.ehlo()
+                    client.login(smtp_cfg['username'], smtp_cfg['password'])
+                    client.send_message(msg)
     except smtplib.SMTPAuthenticationError:
+        LOGGER.warning('[pigeon-smtp] auth failed for %s via %s:%s', from_email, smtp_cfg['host'], smtp_cfg['port'])
         return build_error_fn('SMTP_AUTH_FAILED', 'SMTP 认证失败，请检查邮箱密码或授权码', 401), 401
     except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
-        err_msg = f'{type(exc).__name__}: {exc}'
-        err_msg = err_msg.replace(smtp_cfg['password'], '***')
+        err_msg = f'{type(exc).__name__}: {exc}'.replace(smtp_cfg['password'], '***')
+        LOGGER.warning('[pigeon-smtp] send failed for %s via %s:%s (%s)', from_email, smtp_cfg['host'], smtp_cfg['port'], err_msg[:180])
         return build_error_fn('SMTP_SEND_FAILED', f'SMTP 发信失败: {err_msg[:240]}', 502), 502
 
     sent_saved = append_to_sent_folder(account, raw_bytes, create_imap_connection_fn, proxy_url)
+    LOGGER.info(
+        '[pigeon-smtp] sent %s -> %d recipient(s) via %s:%s sent_saved=%s',
+        from_email, len(payload['recipients']), smtp_cfg['host'], smtp_cfg['port'], sent_saved,
+    )
     return {
         'success': True,
         'submitted': True,

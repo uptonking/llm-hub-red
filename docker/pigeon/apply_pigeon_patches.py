@@ -62,6 +62,7 @@ def patch_app(app_dir: Path, check_only: bool = False) -> None:
             "            normalize_payload_fn=normalize_graph_send_mail_payload,\n"
             "            build_error_fn=build_graph_send_error_result,\n"
             "            create_imap_connection_fn=create_imap_connection,\n"
+            "            proxy_socket_context_fn=proxy_socket_context,\n"
             "            proxy_url=get_account_proxy_url(account),\n"
             "        )\n"
             "        return jsonify(result), status_code\n\n"
