@@ -71,6 +71,14 @@ def patch_app(app_dir: Path, check_only: bool = False) -> None:
         marker='from outlook_web.pigeon_smtp import send_imap_account_smtp_mail',
         check_only=check_only,
     )
+    _replace_once(
+        routes_mail,
+        "            '请选择有效的 Outlook 账号',",
+        "            '请选择有效的邮箱账号',",
+        marker="'请选择有效的邮箱账号'",
+        check_only=check_only,
+        required=False,
+    )
 
     # 3. Allow Web UI Compose button ("写邮件") for active IMAP accounts too
     emails_js = app_dir / 'static/js/index/05-emails.js'
@@ -104,6 +112,22 @@ def patch_app(app_dir: Path, check_only: bool = False) -> None:
         ),
         marker="if (accountType === 'imap') {",
         check_only=check_only,
+    )
+    _replace_once(
+        emails_js,
+        "showToast('当前账号不支持 Graph 基础发信', 'error');",
+        "showToast('当前账号不支持写邮件', 'error');",
+        marker="showToast('当前账号不支持写邮件', 'error');",
+        check_only=check_only,
+        required=False,
+    )
+    _replace_once(
+        emails_js,
+        "                    showGraphSendMailFeedback('邮件已提交发送', 'success');\n                    showToast('邮件已提交发送', 'success');",
+        "                    if (typeof invalidateEmailListCache === 'function' && graphSendMailAccountSnapshot?.email) {\n                        invalidateEmailListCache(graphSendMailAccountSnapshot.email);\n                    }\n                    showGraphSendMailFeedback('邮件已提交发送', 'success');\n                    showToast('邮件已提交发送', 'success');",
+        marker="invalidateEmailListCache(graphSendMailAccountSnapshot.email)",
+        check_only=check_only,
+        required=False,
     )
 
     # 4. Update Compose button title (best-effort, non-fatal if upstream wording changes)

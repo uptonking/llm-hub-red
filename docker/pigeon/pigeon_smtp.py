@@ -51,11 +51,13 @@ def resolve_imap_smtp_settings(account: Dict[str, Any]) -> Dict[str, Any]:
     if not password:
         raise ValueError('当前 IMAP 账号未配置可用密码')
 
+    allow_587_fallback = False
     if provider in SMTP_PROVIDER_PRESETS:
         host, port, use_ssl, use_tls = SMTP_PROVIDER_PRESETS[provider]
     else:
         host = os.getenv('PIGEON_SMTP_HOST', '').strip() or imap_host
-        port_raw = os.getenv('PIGEON_SMTP_PORT', '465').strip() or '465'
+        port_env = os.getenv('PIGEON_SMTP_PORT', '').strip()
+        port_raw = port_env or '465'
         try:
             port = int(port_raw)
         except ValueError as exc:
@@ -66,6 +68,7 @@ def resolve_imap_smtp_settings(account: Dict[str, Any]) -> Dict[str, Any]:
         tls_override = _parse_bool_env('PIGEON_SMTP_USE_TLS')
         use_ssl = (port == 465) if ssl_override is None else ssl_override
         use_tls = (port == 587 or not use_ssl) if tls_override is None else tls_override
+        allow_587_fallback = (not port_env and ssl_override is None and tls_override is None and port == 465)
 
     if not host:
         raise ValueError('无法确定 SMTP 主机，请先为该账号配置 IMAP 主机')
@@ -75,6 +78,7 @@ def resolve_imap_smtp_settings(account: Dict[str, Any]) -> Dict[str, Any]:
         'port': port,
         'use_ssl': use_ssl,
         'use_tls': use_tls,
+        'allow_587_fallback': allow_587_fallback,
         'username': email_addr,
         'password': password,
         'from_email': email_addr,
@@ -127,6 +131,30 @@ def append_to_sent_folder(
                 pass
 
 
+def _deliver_smtp(
+    host: str,
+    port: int,
+    use_ssl: bool,
+    use_tls: bool,
+    username: str,
+    password: str,
+    msg: EmailMessage,
+    ctx: ssl.SSLContext,
+) -> None:
+    if use_ssl:
+        with smtplib.SMTP_SSL(host, port, timeout=30, context=ctx) as client:
+            client.login(username, password)
+            client.send_message(msg)
+        return
+    with smtplib.SMTP(host, port, timeout=30) as client:
+        client.ehlo()
+        if use_tls:
+            client.starttls(context=ctx)
+            client.ehlo()
+        client.login(username, password)
+        client.send_message(msg)
+
+
 def send_imap_account_smtp_mail(
     account: Dict[str, Any],
     recipients: Any,
@@ -165,32 +193,35 @@ def send_imap_account_smtp_mail(
 
     ctx = ssl.create_default_context()
     sock_ctx = proxy_socket_context_fn(proxy_url) if (proxy_socket_context_fn and proxy_url) else contextlib.nullcontext()
+    used_port = smtp_cfg['port']
     try:
         with sock_ctx:
-            if smtp_cfg['use_ssl']:
-                with smtplib.SMTP_SSL(smtp_cfg['host'], smtp_cfg['port'], timeout=30, context=ctx) as client:
-                    client.login(smtp_cfg['username'], smtp_cfg['password'])
-                    client.send_message(msg)
-            else:
-                with smtplib.SMTP(smtp_cfg['host'], smtp_cfg['port'], timeout=30) as client:
-                    client.ehlo()
-                    if smtp_cfg['use_tls']:
-                        client.starttls(context=ctx)
-                        client.ehlo()
-                    client.login(smtp_cfg['username'], smtp_cfg['password'])
-                    client.send_message(msg)
+            try:
+                _deliver_smtp(
+                    smtp_cfg['host'], smtp_cfg['port'], smtp_cfg['use_ssl'], smtp_cfg['use_tls'],
+                    smtp_cfg['username'], smtp_cfg['password'], msg, ctx,
+                )
+            except (OSError, ssl.SSLError, smtplib.SMTPConnectError):
+                if not smtp_cfg['allow_587_fallback']:
+                    raise
+                LOGGER.info('[pigeon-smtp] retrying %s via STARTTLS :587 after :465 connect/TLS failure', smtp_cfg['host'])
+                used_port = 587
+                _deliver_smtp(
+                    smtp_cfg['host'], 587, False, True,
+                    smtp_cfg['username'], smtp_cfg['password'], msg, ctx,
+                )
     except smtplib.SMTPAuthenticationError:
-        LOGGER.warning('[pigeon-smtp] auth failed for %s via %s:%s', from_email, smtp_cfg['host'], smtp_cfg['port'])
+        LOGGER.warning('[pigeon-smtp] auth failed for %s via %s:%s', from_email, smtp_cfg['host'], used_port)
         return build_error_fn('SMTP_AUTH_FAILED', 'SMTP 认证失败，请检查邮箱密码或授权码', 401), 401
     except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
         err_msg = f'{type(exc).__name__}: {exc}'.replace(smtp_cfg['password'], '***')
-        LOGGER.warning('[pigeon-smtp] send failed for %s via %s:%s (%s)', from_email, smtp_cfg['host'], smtp_cfg['port'], err_msg[:180])
+        LOGGER.warning('[pigeon-smtp] send failed for %s via %s:%s (%s)', from_email, smtp_cfg['host'], used_port, err_msg[:180])
         return build_error_fn('SMTP_SEND_FAILED', f'SMTP 发信失败: {err_msg[:240]}', 502), 502
 
     sent_saved = append_to_sent_folder(account, raw_bytes, create_imap_connection_fn, proxy_url)
     LOGGER.info(
         '[pigeon-smtp] sent %s -> %d recipient(s) via %s:%s sent_saved=%s',
-        from_email, len(payload['recipients']), smtp_cfg['host'], smtp_cfg['port'], sent_saved,
+        from_email, len(payload['recipients']), smtp_cfg['host'], used_port, sent_saved,
     )
     return {
         'success': True,
