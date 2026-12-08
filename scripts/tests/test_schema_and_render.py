@@ -189,6 +189,7 @@ def main() -> int:
     )
     assert f"mail.swap-test.example.org:{dummy_ep[alt['services']['mail']['node']]['wg_ip']}" in pigeon_compose_raw
     assert "/var/run/docker.sock" not in pigeon_compose_raw
+    assert 'SESSION_COOKIE_SECURE: "true"' in pigeon_compose_raw
     assert "pigeon.swap-test.example.org" in w4_caddy
 
     sys.path.insert(0, str(ROOT / "docker/pigeon"))

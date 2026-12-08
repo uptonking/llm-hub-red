@@ -16,6 +16,7 @@ services:
       FLASK_ENV: production
       SECRET_KEY: ${PIGEON_SECRET_KEY}
       LOGIN_PASSWORD: ${PIGEON_LOGIN_PASSWORD}
+      SESSION_COOKIE_SECURE: "true"
       DATABASE_PATH: /app/data/outlook_accounts.db
       GUNICORN_THREADS: "4"
       GUNICORN_TIMEOUT: "300"
