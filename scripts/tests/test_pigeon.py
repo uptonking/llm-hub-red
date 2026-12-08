@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import smtplib
+import ssl
 import sys
 from pathlib import Path
 from unittest import mock
@@ -123,7 +124,11 @@ def test_send_starttls_and_errors() -> None:
 
     with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=smtplib.SMTPException("leak TOPSECRET_VALUE here")):
         res, code = pigeon_smtp.send_imap_account_smtp_mail(acct_bad, ["a@b.c"], "S", "B", normalize_payload_fn=_norm, build_error_fn=_err)
-    assert code == 502 and "TOPSECRET_VALUE" not in res["error"]["message"]
+    assert code == 500 and code != 502 and "TOPSECRET_VALUE" not in res["error"]["message"]
+
+    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=smtplib.SMTPDataError(554, b"Message rejected")):
+        res, code = pigeon_smtp.send_imap_account_smtp_mail(acct_bad, ["a@b.c"], "S", "B", normalize_payload_fn=_norm, build_error_fn=_err)
+    assert code == 422 and "554 Message rejected" in res["error"]["message"]
 
     res, code = pigeon_smtp.send_imap_account_smtp_mail({**acct_bad, "status": "inactive"}, ["a@b.c"], "S", "B", normalize_payload_fn=_norm, build_error_fn=_err)
     assert code == 400
@@ -169,10 +174,43 @@ def test_587_starttls_fallback() -> None:
             res, code = pigeon_smtp.send_imap_account_smtp_mail(acct, ["to@example.com"], "Sub", "Txt", normalize_payload_fn=_norm, build_error_fn=_err)
     assert code == 401 and res["error"]["code"] == "SMTP_AUTH_FAILED"
 
-    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=smtplib.SMTPRecipientsRefused({"to@example.com": (550, b"rejected")})):
+    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=smtplib.SMTPRecipientsRefused({"user11@aichorage.dpdns.org": (550, b"5.1.2 Mailbox does not exist.")})):
         with mock.patch.object(pigeon_smtp.smtplib, "SMTP", side_effect=AssertionError("must not fallback on recipient rejection")):
-            res, code = pigeon_smtp.send_imap_account_smtp_mail(acct, ["to@example.com"], "Sub", "Txt", normalize_payload_fn=_norm, build_error_fn=_err)
-    assert code == 502 and res["error"]["code"] == "SMTP_SEND_FAILED"
+            res, code = pigeon_smtp.send_imap_account_smtp_mail(acct, ["user11@aichorage.dpdns.org"], "Sub", "Txt", normalize_payload_fn=_norm, build_error_fn=_err)
+    assert code == 422 and res["error"]["code"] == "SMTP_SEND_FAILED"
+    assert "user11@aichorage.dpdns.org: 550 5.1.2 Mailbox does not exist." in res["error"]["message"]
+
+
+def test_header_injection_and_imap_ssl_context() -> None:
+    acct = {"email": "u@example.org", "provider": "custom", "imap_host": "mail.example.org", "imap_password": "pw", "status": "active"}
+    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=AssertionError("must not connect on CRLF subject")):
+        res, code = pigeon_smtp.send_imap_account_smtp_mail(acct, ["to@example.com"], "Bad\r\nBcc: x@y.z", "Txt", normalize_payload_fn=_norm, build_error_fn=_err)
+    assert code == 400 and res["error"]["code"] == "SMTP_SEND_INVALID_REQUEST"
+
+    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=AssertionError("must not connect on CRLF recipient")):
+        res, code = pigeon_smtp.send_imap_account_smtp_mail(acct, ["to@example.com\r\nBcc: evil@x.y"], "Sub", "Txt", normalize_payload_fn=_norm, build_error_fn=_err)
+    assert code == 400 and res["error"]["code"] == "SMTP_SEND_INVALID_REQUEST"
+
+    captured: dict = {}
+
+    class FakeImapSsl:
+        sock = None
+
+        def __init__(self, host, port, *, ssl_context=None, timeout=15):
+            captured["ctx"] = ssl_context
+
+        def login(self, u, p):
+            pass
+
+        def append(self, folder, flags, dt, data):
+            return ("OK", [b"ok"])
+
+        def logout(self):
+            pass
+
+    with mock.patch.object(pigeon_smtp.imaplib, "IMAP4_SSL", FakeImapSsl):
+        assert pigeon_smtp.append_to_sent_folder(acct, b"Subject: ok\r\n\r\nhi") is True
+    assert captured.get("ctx") is not None and captured["ctx"].verify_mode == ssl.CERT_REQUIRED
 
 
 def main() -> int:
@@ -180,6 +218,7 @@ def main() -> int:
     test_send_ssl_with_proxy_and_sent_append()
     test_send_starttls_and_errors()
     test_587_starttls_fallback()
+    test_header_injection_and_imap_ssl_context()
     print("OK: pigeon SMTP unit tests passed.")
     return 0
 

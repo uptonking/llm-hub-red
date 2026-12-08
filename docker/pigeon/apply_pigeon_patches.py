@@ -38,6 +38,16 @@ def patch_app(app_dir: Path, check_only: bool = False) -> None:
         marker='"junk mail"',
         check_only=check_only,
     )
+    _replace_once(
+        bootstrap,
+        "app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'\n",
+        (
+            "app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'\n"
+            "app.config['SESSION_COOKIE_SECURE'] = os.getenv('SESSION_COOKIE_SECURE', '').strip().lower() in {'1', 'true', 'yes', 'on'}\n"
+        ),
+        marker='SESSION_COOKIE_SECURE',
+        check_only=check_only,
+    )
 
     # 2. Extend /api/outlook/send-mail (and add /api/mail/send alias) to support active IMAP accounts via SMTP
     routes_mail = app_dir / 'outlook_web/segments/05_routes_refresh_mail.py'
@@ -126,6 +136,14 @@ def patch_app(app_dir: Path, check_only: bool = False) -> None:
         "                    showGraphSendMailFeedback('邮件已提交发送', 'success');\n                    showToast('邮件已提交发送', 'success');",
         "                    if (typeof invalidateEmailListCache === 'function' && graphSendMailAccountSnapshot?.email) {\n                        invalidateEmailListCache(graphSendMailAccountSnapshot.email);\n                    }\n                    showGraphSendMailFeedback('邮件已提交发送', 'success');\n                    showToast('邮件已提交发送', 'success');",
         marker="invalidateEmailListCache(graphSendMailAccountSnapshot.email)",
+        check_only=check_only,
+        required=False,
+    )
+    _replace_once(
+        emails_js,
+        "                message: String(error.message || '邮件提交失败，请检查收件人和账号状态后重试'),",
+        "                message: String(error.message || (responseStatus >= 500 ? `邮件提交失败（HTTP ${responseStatus}），请检查发信服务状态后重试` : '邮件提交失败，请检查收件人和账号状态后重试')),",
+        marker="responseStatus >= 500 ?",
         check_only=check_only,
         required=False,
     )

@@ -39,10 +39,32 @@ def _parse_bool_env(name: str) -> Optional[bool]:
     return None
 
 
+def _decode_smtp_bytes(value: Any) -> str:
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode('utf-8', errors='replace')
+    return str(value or '')
+
+
+def _format_smtp_error(exc: BaseException, secret: str) -> str:
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        parts = []
+        for rcpt, (code, msg) in exc.recipients.items():
+            parts.append(f'{rcpt}: {code} {_decode_smtp_bytes(msg).strip()}'.strip())
+        detail = f"SMTPRecipientsRefused: {'; '.join(parts)}" if parts else 'SMTPRecipientsRefused'
+    elif isinstance(exc, smtplib.SMTPResponseException):
+        detail = f'{type(exc).__name__}: {exc.smtp_code} {_decode_smtp_bytes(exc.smtp_error).strip()}'.strip()
+    else:
+        detail = f'{type(exc).__name__}: {exc}'
+    cleaned = detail.replace('\r', ' ').replace('\n', ' ').strip()
+    if secret:
+        cleaned = cleaned.replace(secret, '***')
+    return cleaned
+
+
 def resolve_imap_smtp_settings(account: Dict[str, Any]) -> Dict[str, Any]:
     """Resolve SMTP connection parameters for an active IMAP account."""
     email_addr = str(account.get('email') or '').strip()
-    if not email_addr or '@' not in email_addr:
+    if not email_addr or '@' not in email_addr or any(ch in email_addr for ch in ('\r', '\n')):
         raise ValueError('发件邮箱地址无效')
 
     provider = str(account.get('provider') or '').strip().lower()
@@ -104,7 +126,7 @@ def append_to_sent_folder(
         if create_imap_connection_fn is not None:
             conn = create_imap_connection_fn(imap_host, imap_port, proxy_url)
         else:
-            conn = imaplib.IMAP4_SSL(imap_host, imap_port, timeout=15)
+            conn = imaplib.IMAP4_SSL(imap_host, imap_port, ssl_context=ssl.create_default_context(), timeout=15)
         sock = getattr(conn, 'sock', None)
         if sock is not None:
             cur_timeout = sock.gettimeout()
@@ -174,6 +196,10 @@ def send_imap_account_smtp_mail(
     payload, validation_error = normalize_payload_fn(recipients, subject, body)
     if validation_error or not payload:
         return build_error_fn('SMTP_SEND_INVALID_REQUEST', validation_error or '请求参数无效', 400), 400
+    if any(ch in str(payload.get('subject') or '') for ch in ('\r', '\n')):
+        return build_error_fn('SMTP_SEND_INVALID_REQUEST', '邮件主题不能包含换行符', 400), 400
+    if any(any(ch in str(r) for ch in ('\r', '\n')) for r in payload['recipients']):
+        return build_error_fn('SMTP_SEND_INVALID_REQUEST', '收件人地址不能包含换行符', 400), 400
 
     try:
         smtp_cfg = resolve_imap_smtp_settings(account)
@@ -217,9 +243,14 @@ def send_imap_account_smtp_mail(
         LOGGER.warning('[pigeon-smtp] auth failed for %s via %s:%s', from_email, smtp_cfg['host'], used_port)
         return build_error_fn('SMTP_AUTH_FAILED', 'SMTP 认证失败，请检查邮箱密码或授权码', 401), 401
     except (smtplib.SMTPException, OSError, ssl.SSLError) as exc:
-        err_msg = f'{type(exc).__name__}: {exc}'.replace(smtp_cfg['password'], '***')
+        err_msg = _format_smtp_error(exc, smtp_cfg['password'])
+        is_rejection = isinstance(
+            exc,
+            (smtplib.SMTPRecipientsRefused, smtplib.SMTPResponseException, smtplib.SMTPNotSupportedError),
+        ) and not isinstance(exc, smtplib.SMTPConnectError)
+        http_status = 422 if is_rejection else 500
         LOGGER.warning('[pigeon-smtp] send failed for %s via %s:%s (%s)', from_email, smtp_cfg['host'], used_port, err_msg[:180])
-        return build_error_fn('SMTP_SEND_FAILED', f'SMTP 发信失败: {err_msg[:240]}', 502), 502
+        return build_error_fn('SMTP_SEND_FAILED', f'SMTP 发信失败: {err_msg[:240]}', http_status), http_status
 
     sent_saved = append_to_sent_folder(account, raw_bytes, create_imap_connection_fn, proxy_url)
     LOGGER.info(
