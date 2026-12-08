@@ -139,6 +139,13 @@ def test_rendered_bash_templates() -> None:
 
     cert_sync_rendered = rendered_map["roles/host_base/templates/llm-hub-red-cert-sync.sh.j2"]
     assert "szlottery.eu.org" in cert_sync_rendered
+    assert "acme-v02.api.letsencrypt.org-directory" not in cert_sync_rendered
+    assert "find \"$CERT_BASE\" -type f" in cert_sync_rendered
+
+    mail_ep_rendered = env.from_string((ROOT / "stacks/mail/entrypoint.sh.j2").read_text()).render(cluster=cfg["cluster"])
+    res_mail = subprocess.run(["sh", "-n"], input=mail_ep_rendered, text=True, capture_output=True, check=False)
+    assert res_mail.returncode == 0, f"sh -n failed for stacks/mail/entrypoint.sh.j2: {res_mail.stderr}"
+    assert "ReloadTlsCertificates" in mail_ep_rendered
 
 
 def main() -> int:

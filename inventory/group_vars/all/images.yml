@@ -17,5 +17,5 @@ images:
   woodpecker_agent: "woodpeckerci/woodpecker-agent:v3.17.0@sha256:03c7b1f7b2156d00fdf4c30da77ac2bfe88d09ed818ea4627f82835ad81a98c9"
   filer: "gtstef/filebrowser:2.1.0-stable-slim@sha256:1396300152b59316f30edb468115acd3b8eaa3fc442dee1b5d8194b7be9b2fae"
   aichor: "ghcr.io/uptonking/llm-hub-red-aichor:v0.19.1@sha256:ea4ca3ae277c152d3341d3d1d47f20139e7a841d2e5031f922bbb55eaa831d77"
-  pigeon: "ghcr.io/uptonking/llm-hub-red-pigeon:v3.0.37@sha256:e056d480acbc61ab6f199d1b73b8428edf8aeb948109c9ca6eddb81eab1a0af9"
+  pigeon: "ghcr.io/uptonking/llm-hub-red-pigeon:v3.0.37@sha256:e43d5c83c5689cfa667895976d1fb1d7e1d72eac46a54699b997e12ae91a5f84"
   ansible_runner: "ghcr.io/uptonking/llm-hub-red-runner:latest@sha256:299e4d6b6051440aca427db6b0844dc50ad915a839ac26b0781f08673a5729d5"

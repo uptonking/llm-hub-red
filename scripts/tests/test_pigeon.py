@@ -129,10 +129,57 @@ def test_send_starttls_and_errors() -> None:
     assert code == 400
 
 
+def test_587_starttls_fallback() -> None:
+    events = []
+
+    class FakeStartTlsSmtp:
+        def __init__(self, host, port, timeout=30):
+            events.append(("smtp", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def ehlo(self):
+            events.append("ehlo")
+
+        def starttls(self, context=None):
+            events.append("starttls")
+
+        def login(self, u, p):
+            events.append(("login", u))
+
+        def send_message(self, msg):
+            events.append("send")
+
+    acct = {"email": "u@example.org", "provider": "custom", "imap_host": "mail.example.org", "imap_password": "pw", "status": "active"}
+    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=ConnectionRefusedError("465 closed")):
+        with mock.patch.object(pigeon_smtp.smtplib, "SMTP", FakeStartTlsSmtp):
+            res, code = pigeon_smtp.send_imap_account_smtp_mail(
+                acct, ["to@example.com"], "Sub", "Txt",
+                normalize_payload_fn=_norm, build_error_fn=_err,
+                create_imap_connection_fn=lambda *a: (_ for _ in ()).throw(OSError("skip")),
+            )
+    assert code == 202 and res["success"] is True and ("smtp", "mail.example.org", 587) in events and "starttls" in events
+
+    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=smtplib.SMTPAuthenticationError(535, b"bad")):
+        with mock.patch.object(pigeon_smtp.smtplib, "SMTP", side_effect=AssertionError("must not fallback on auth failure")):
+            res, code = pigeon_smtp.send_imap_account_smtp_mail(acct, ["to@example.com"], "Sub", "Txt", normalize_payload_fn=_norm, build_error_fn=_err)
+    assert code == 401 and res["error"]["code"] == "SMTP_AUTH_FAILED"
+
+    with mock.patch.object(pigeon_smtp.smtplib, "SMTP_SSL", side_effect=smtplib.SMTPRecipientsRefused({"to@example.com": (550, b"rejected")})):
+        with mock.patch.object(pigeon_smtp.smtplib, "SMTP", side_effect=AssertionError("must not fallback on recipient rejection")):
+            res, code = pigeon_smtp.send_imap_account_smtp_mail(acct, ["to@example.com"], "Sub", "Txt", normalize_payload_fn=_norm, build_error_fn=_err)
+    assert code == 502 and res["error"]["code"] == "SMTP_SEND_FAILED"
+
+
 def main() -> int:
     test_presets_and_overrides()
     test_send_ssl_with_proxy_and_sent_append()
     test_send_starttls_and_errors()
+    test_587_starttls_fallback()
     print("OK: pigeon SMTP unit tests passed.")
     return 0
 

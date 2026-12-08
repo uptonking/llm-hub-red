@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CERT_ROOT="/opt/llm-hub-red/stacks/caddy/data/caddy/certificates/acme-v02.api.letsencrypt.org-directory"
-STATE_DIR="/opt/llm-hub-red/state"
-MAIL_CERTS="/opt/llm-hub-red/data/mail/config/certs"
+CERT_BASE="/opt/{{ cluster.name }}/stacks/caddy/data/caddy/certificates"
+STATE_DIR="/opt/{{ cluster.name }}/state"
+MAIL_CERTS="/opt/{{ cluster.name }}/data/mail/config/certs"
 mkdir -p "$STATE_DIR"
+
+find_latest_cert() {
+	local domain="$1"
+	find "$CERT_BASE" -type f -name "${domain}.crt" -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk 'NR==1 {print $2}'
+}
 
 {% if nodes[inventory_hostname].proxies.hy2 | default(false) %}
 PROXY_DOMAIN="{{ nodes[inventory_hostname].proxy_name }}.{{ cluster.domain }}"
-crt="$CERT_ROOT/$PROXY_DOMAIN/$PROXY_DOMAIN.crt"
+crt="$(find_latest_cert "$PROXY_DOMAIN")"
 stamp="$STATE_DIR/cert-${PROXY_DOMAIN}.sha256"
-if [[ -r "$crt" ]]; then
+if [[ -n "$crt" && -r "$crt" ]]; then
 	hash="$(sha256sum "$crt" | awk '{print $1}')"
 	if [[ ! -r "$stamp" ]]; then
 		printf '%s\n' "$hash" >"$stamp"
@@ -18,8 +23,8 @@ if [[ -r "$crt" ]]; then
 	elif [[ "$hash" != "$(cat "$stamp")" ]]; then
 		printf '%s\n' "$hash" >"$stamp"
 		chmod 600 "$stamp"
-		if [[ -n "$(docker ps -q -f name='^/llm-hub-red-proxy-hy2$')" ]]; then
-			docker restart llm-hub-red-proxy-hy2 >/dev/null
+		if [[ -n "$(docker ps -q -f name='^/{{ cluster.name }}-proxy-hy2$')" ]]; then
+			docker restart "{{ cluster.name }}-proxy-hy2" >/dev/null
 		fi
 	fi
 fi
@@ -27,9 +32,9 @@ fi
 
 {% if services.mail.enabled and services.mail.node == inventory_hostname %}
 MAIL_DOMAIN="{{ services.mail.subdomain }}.{{ cluster.domain }}"
-mail_crt="$CERT_ROOT/$MAIL_DOMAIN/$MAIL_DOMAIN.crt"
-mail_key="$CERT_ROOT/$MAIL_DOMAIN/$MAIL_DOMAIN.key"
-if [[ -r "$mail_crt" && -r "$mail_key" ]]; then
+mail_crt="$(find_latest_cert "$MAIL_DOMAIN")"
+mail_key="${mail_crt%.crt}.key"
+if [[ -n "$mail_crt" && -r "$mail_crt" && -r "$mail_key" ]]; then
 	src_hash="$(sha256sum "$mail_crt" | awk '{print $1}')"
 	cur_hash=""
 	if [[ -r "$MAIL_CERTS/tls.crt" ]]; then
@@ -41,8 +46,8 @@ if [[ -r "$mail_crt" && -r "$mail_key" ]]; then
 		cp -f "$mail_key" "$MAIL_CERTS/tls.key"
 		chown 2000:2000 "$MAIL_CERTS/tls.crt" "$MAIL_CERTS/tls.key"
 		chmod 600 "$MAIL_CERTS/tls.crt" "$MAIL_CERTS/tls.key"
-		if [[ -n "$(docker ps -q -f name='^/llm-hub-red-mail$')" ]]; then
-			docker restart llm-hub-red-mail >/dev/null
+		if [[ -n "$(docker ps -q -f name='^/{{ cluster.name }}-mail$')" ]]; then
+			docker restart "{{ cluster.name }}-mail" >/dev/null
 		fi
 	fi
 fi

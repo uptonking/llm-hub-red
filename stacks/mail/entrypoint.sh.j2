@@ -7,15 +7,28 @@ if [ ! -f /etc/stalwart/config.json ] && [ -f /etc/stalwart-template/config.json
 	cp /etc/stalwart-template/config.json /etc/stalwart/config.json
 fi
 
+CERT_CHANGED=0
 sync_certs() {
+	CERT_CHANGED=0
 	if [ -d /etc/caddy-certificates ]; then
-		cert=$(find /etc/caddy-certificates -name "${MAILER_HOSTNAME}.crt" 2>/dev/null | head -n 1 || true)
-		key=$(find /etc/caddy-certificates -name "${MAILER_HOSTNAME}.key" 2>/dev/null | head -n 1 || true)
-		if [ -n "$cert" ] && [ -n "$key" ]; then
-			cp -f "$cert" /etc/stalwart/certs/tls.crt
-			cp -f "$key" /etc/stalwart/certs/tls.key
-			chmod 600 /etc/stalwart/certs/tls.crt /etc/stalwart/certs/tls.key
-			chown -R stalwart:stalwart /etc/stalwart/certs
+		cert=$(ls -t /etc/caddy-certificates/*/"${MAILER_HOSTNAME}/${MAILER_HOSTNAME}.crt" 2>/dev/null | head -n 1 || true)
+		if [ -z "$cert" ]; then
+			cert=$(find /etc/caddy-certificates -name "${MAILER_HOSTNAME}.crt" 2>/dev/null | head -n 1 || true)
+		fi
+		key="${cert%.crt}.key"
+		if [ -n "$cert" ] && [ -r "$cert" ] && [ -r "$key" ]; then
+			new_hash=$(sha256sum "$cert" 2>/dev/null | awk '{print $1}')
+			old_hash=""
+			if [ -r /etc/stalwart/certs/tls.crt ]; then
+				old_hash=$(sha256sum /etc/stalwart/certs/tls.crt 2>/dev/null | awk '{print $1}')
+			fi
+			if [ "$new_hash" != "$old_hash" ] || [ ! -r /etc/stalwart/certs/tls.key ]; then
+				cp -f "$cert" /etc/stalwart/certs/tls.crt
+				cp -f "$key" /etc/stalwart/certs/tls.key
+				chmod 600 /etc/stalwart/certs/tls.crt /etc/stalwart/certs/tls.key
+				chown -R stalwart:stalwart /etc/stalwart/certs
+				CERT_CHANGED=1
+			fi
 		fi
 	fi
 }
@@ -42,24 +55,32 @@ ensure_allow_net() {
 		jmap_call "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:stalwart:jmap\"],\"methodCalls\":[[\"x:AllowedIp/set\",{\"accountId\":\"d333333\",\"create\":{\"$key\":{\"address\":\"$net\",\"reason\":\"platform internal/proxy net\"}}},\"0\"]]}" >/dev/null
 }
 
+ensure_tls_cert() {
+	if [ -f /etc/stalwart/certs/tls.crt ] && [ -f /etc/stalwart/certs/tls.key ]; then
+		CRESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Certificate/query",{"accountId":"d333333"},"0"]]}')
+		if ! printf '%s' "$CRESP" | grep -q '"ids":\["[^"]'; then
+			jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Certificate/set",{"accountId":"d333333","create":{"c1":{"certificate":{"@type":"File","filePath":"/etc/stalwart/certs/tls.crt"},"privateKey":{"@type":"File","filePath":"/etc/stalwart/certs/tls.key"}}}},"0"]]}' >/dev/null
+		fi
+	fi
+}
+
+reload_tls_certs() {
+	jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Action/set",{"accountId":"d333333","create":{"r1":{"@type":"ReloadTlsCertificates"}}},"0"]]}' >/dev/null
+}
+
 (
+	AUTH_HEADER="Basic $(printf 'admin:%s' "$MAILER_ADMIN_PASSWORD" | base64 | tr -d '\n')"
 	for _ in $(seq 1 30); do
 		curl -fsS http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1 && break
 		sleep 2
 	done
 
 	if curl -fsS http://127.0.0.1:8080/healthz/ready >/dev/null 2>&1; then
-		AUTH_HEADER="Basic $(printf 'admin:%s' "$MAILER_ADMIN_PASSWORD" | base64 | tr -d '\n')"
 		RESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Domain/get",{"accountId":"d333333"},"0"]]}')
 		if ! printf '%s' "$RESP" | grep -q "\"name\":\"${MAILER_DOMAIN}\""; then
 			jmap_call "{\"using\":[\"urn:ietf:params:jmap:core\",\"urn:stalwart:jmap\"],\"methodCalls\":[[\"x:Domain/set\",{\"accountId\":\"d333333\",\"create\":{\"d1\":{\"name\":\"${MAILER_DOMAIN}\",\"isEnabled\":true}}},\"0\"]]}" >/dev/null
 		fi
-		if [ -f /etc/stalwart/certs/tls.crt ] && [ -f /etc/stalwart/certs/tls.key ]; then
-			CRESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Certificate/query",{"accountId":"d333333"},"0"]]}')
-			if ! printf '%s' "$CRESP" | grep -q '"ids":\["[^"]'; then
-				jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:Certificate/set",{"accountId":"d333333","create":{"c1":{"certificate":{"@type":"File","filePath":"/etc/stalwart/certs/tls.crt"},"privateKey":{"@type":"File","filePath":"/etc/stalwart/certs/tls.key"}}}},"0"]]}' >/dev/null
-			fi
-		fi
+		ensure_tls_cert
 		LRESP=$(jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:NetworkListener/get",{"accountId":"d333333"},"0"]]}')
 		if ! printf '%s' "$LRESP" | grep -q '"name":"submission"'; then
 			jmap_call '{"using":["urn:ietf:params:jmap:core","urn:stalwart:jmap"],"methodCalls":[["x:NetworkListener/set",{"accountId":"d333333","create":{"sub587":{"name":"submission","protocol":"smtp","bind":{"[::]:587":true},"useTls":true,"tlsImplicit":false,"maxConnections":300}}},"0"]]}' >/dev/null
@@ -71,6 +92,10 @@ ensure_allow_net() {
 	while true; do
 		sleep 21600
 		sync_certs
+		if [ "$CERT_CHANGED" -eq 1 ]; then
+			ensure_tls_cert
+			reload_tls_certs
+		fi
 	done
 ) &
 

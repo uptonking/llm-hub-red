@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import json
 import re
+import smtplib
 import socket
 import ssl
 import subprocess
@@ -106,6 +107,15 @@ def check_mail_tls_and_dns(domain: str, endpoints: dict[str, dict[str, str]], ma
             results.append((label, True, f"{mail_ip}:{tls_port} cert verified notAfter={cert.get('notAfter')}"))
         except Exception as exc:
             results.append((label, False, f"ERR {mail_ip}:{tls_port} {exc}"))
+    try:
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP(mail_ip, 587, timeout=10) as smtp:
+            smtp.ehlo()
+            smtp.starttls(context=ctx)
+            cert = smtp.sock.getpeercert() or {}
+        results.append(("mail-tls-587", True, f"{mail_ip}:587 STARTTLS verified notAfter={cert.get('notAfter')}"))
+    except Exception as exc:
+        results.append(("mail-tls-587", False, f"ERR {mail_ip}:587 {exc}"))
 
     dns_checks: list[tuple[str, str, str, str]] = [
         ("dns-mx", domain, "MX", mail_fqdn),
@@ -143,6 +153,13 @@ def check_control_plane(cfg: dict[str, Any], endpoints: dict[str, dict[str, str]
                 f"if timeout 3 bash -c '</dev/tcp/{wg_dst}/{svc['port']}' 2>/dev/null; then "
                 f"echo '{sname}|ok|{wg_dst}:{svc['port']}'; else echo '{sname}|fail|{wg_dst}:{svc['port']}'; fi;"
             )
+    if services.get("mail", {}).get("enabled"):
+        mail_wg = endpoints[services["mail"]["node"]]["wg_ip"]
+        dp_checks += (
+            f"banner=$(printf 'QUIT\\r\\n' | nc -w 4 {mail_wg} 25 2>/dev/null | head -n1 | tr -d '\\r');"
+            f"if printf '%s' \"$banner\" | grep -q '^220 '; then "
+            f"echo \"mail-smtp-25|ok|{mail_wg}:25 ($banner)\"; else echo \"mail-smtp-25|fail|{mail_wg}:25 ($banner)\"; fi;"
+        )
 
     remote_script = (
         "set -e;"
