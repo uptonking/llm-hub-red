@@ -41,6 +41,7 @@ nodes:
       vless_port: 6443
       hy2_port: 6443
       hy2_hop_range: "26000-27999"
+      wg_port: 16443
     proxies:
       vless: true
       hy2: true
@@ -93,6 +94,7 @@ nodes:
     ram_mb: 3922
     low_resource_profile: false
     clash_priority: 15
+    wg_via_leader_relay: true
     relay:
       via: euworker_2
       vless_port: 9443

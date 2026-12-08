@@ -130,6 +130,7 @@ def test_rendered_bash_templates() -> None:
     )
     assert "tcp:6443:203.0.113.10:8443" in env_rendered
     assert "udp:26000-27999:203.0.113.10:443" in env_rendered
+    assert "udp:16443:203.0.113.10:20000" in env_rendered
     assert "tcp:7443:203.0.113.11:443" in env_rendered
     assert "udp:28000-29999:203.0.113.11:443" in env_rendered
     assert "tcp:8443:203.0.113.13:8443" in env_rendered

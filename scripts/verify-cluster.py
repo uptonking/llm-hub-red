@@ -110,6 +110,7 @@ def check_mail_tls_and_dns(domain: str, endpoints: dict[str, dict[str, str]], ma
     try:
         ctx = ssl.create_default_context()
         with smtplib.SMTP(mail_ip, 587, timeout=10) as smtp:
+            smtp._host = mail_fqdn
             smtp.ehlo()
             smtp.starttls(context=ctx)
             cert = smtp.sock.getpeercert() or {}

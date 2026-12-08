@@ -60,20 +60,30 @@ def main() -> int:
             assert rh not in (wg_port, hy2_port) and not (via_lo <= rh <= via_hi), f"{nname} relay hy2_port {rh} collides on {via}"
             r_lo, r_hi = (int(x) for x in str(rel["hy2_hop_range"]).split("-"))
             assert 1024 < r_lo <= r_hi < 32768 and (r_hi < via_lo or r_lo > via_hi), f"{nname} relay hop_range overlaps {via}"
+            rwg = rel.get("wg_port")
+            if rwg is not None:
+                rwg = int(rwg)
+                assert 1024 < rwg < 32768
+                assert rwg not in (wg_port, via_vport, hy2_port, rv, rh) and not (via_lo <= rwg <= via_hi) and not (r_lo <= rwg <= r_hi), f"{nname} relay wg_port {rwg} collides on {via}"
 
     # Verify pairwise disjointness across all relays sharing a hub node
-    relays_by_via: dict[str, list[tuple[str, int, int, int, int]]] = {}
+    relays_by_via: dict[str, list[tuple[str, int, int, int, int, int | None]]] = {}
     for nname, nd in nodes.items():
         rel = nd.get("relay") or {}
         if rel:
             r_lo, r_hi = (int(x) for x in str(rel["hy2_hop_range"]).split("-"))
-            relays_by_via.setdefault(rel["via"], []).append((nname, int(rel["vless_port"]), int(rel["hy2_port"]), r_lo, r_hi))
+            rwg = int(rel["wg_port"]) if rel.get("wg_port") is not None else None
+            relays_by_via.setdefault(rel["via"], []).append((nname, int(rel["vless_port"]), int(rel["hy2_port"]), r_lo, r_hi, rwg))
     for via, items in relays_by_via.items():
         assert len({x[1] for x in items}) == len(items), f"duplicate relay vless_port on {via}"
-        assert len({x[2] for x in items}) == len(items), f"duplicate relay hy2_port on {via}"
+        udp_singles = [x[2] for x in items] + [x[5] for x in items if x[5] is not None]
+        assert len(set(udp_singles)) == len(udp_singles), f"duplicate relay UDP port on {via}"
         ranges = sorted((x[3], x[4], x[0]) for x in items)
         for i in range(len(ranges) - 1):
             assert ranges[i][1] < ranges[i + 1][0], f"overlapping relay hop ranges on {via}: {ranges[i]} vs {ranges[i + 1]}"
+            for _, _, _, _, _, rwg in items:
+                if rwg is not None:
+                    assert not (ranges[i][0] <= rwg <= ranges[i][1]) and not (ranges[i + 1][0] <= rwg <= ranges[i + 1][1]), f"relay wg_port {rwg} overlaps hop range on {via}"
 
     seen_subs: set[str] = set()
     for sname, svc in cfg["services"].items():
@@ -192,6 +202,14 @@ def main() -> int:
         {"email": "123@qq.com", "provider": "qq", "imap_host": "imap.qq.com", "imap_password": "pw"}
     )
     assert qq_smtp["host"] == "smtp.qq.com" and qq_smtp["port"] == 465 and qq_smtp["use_ssl"] is True
+
+    wg_tmpl = env.from_string((ROOT / "roles/wireguard/templates/wg0.conf.j2").read_text())
+    wg_w4 = wg_tmpl.render(inventory_hostname="euworker_4", cluster=alt["cluster"], nodes=alt["nodes"], node_endpoints=dummy_ep, **dummy_sec)
+    assert f"Endpoint = {dummy_ep['euworker_2']['public_ip']}:16443" in wg_w4
+    assert f"Endpoint = {dummy_ep['euworker_3']['public_ip']}:{alt['cluster']['wg_port']}" in wg_w4
+    wg_leader = wg_tmpl.render(inventory_hostname="euleader", cluster=alt["cluster"], nodes=alt["nodes"], node_endpoints=dummy_ep, **dummy_sec)
+    w4_block = wg_leader.split("# euworker_4", 1)[1].split("[Peer]", 1)[0]
+    assert "Endpoint =" not in w4_block and f"Endpoint = {dummy_ep['euworker_2']['public_ip']}:{alt['cluster']['wg_port']}" in wg_leader
 
     print("OK: schema, dynamic inventory, port conflict, domain swap, and Compose caps/healthchecks passed.")
     return 0

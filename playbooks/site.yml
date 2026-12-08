@@ -10,19 +10,19 @@
           tags: [host_base]
       tags: [never, host_base]
 
+    - name: Reconcile host firewall
+      ansible.builtin.include_role:
+        name: firewall
+        apply:
+          tags: [firewall, wireguard, caddy, proxy, mail]
+      tags: [firewall, wireguard, caddy, proxy, mail]
+
     - name: Reconcile WireGuard mesh when explicitly tagged
       ansible.builtin.include_role:
         name: wireguard
         apply:
           tags: [wireguard]
       tags: [never, wireguard]
-
-    - name: Reconcile host firewall
-      ansible.builtin.include_role:
-        name: firewall
-        apply:
-          tags: [firewall, caddy, proxy, mail]
-      tags: [firewall, caddy, proxy, mail]
 
     - name: Reconcile local boot recovery script with active services
       ansible.builtin.template:
