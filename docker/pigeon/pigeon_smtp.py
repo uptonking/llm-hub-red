@@ -201,8 +201,11 @@ def send_imap_account_smtp_mail(
                     smtp_cfg['host'], smtp_cfg['port'], smtp_cfg['use_ssl'], smtp_cfg['use_tls'],
                     smtp_cfg['username'], smtp_cfg['password'], msg, ctx,
                 )
-            except (OSError, ssl.SSLError, smtplib.SMTPConnectError):
-                if not smtp_cfg['allow_587_fallback']:
+            except (OSError, ssl.SSLError) as exc:
+                # Note: smtplib.SMTPException inherits from OSError; only retry :587 on transport/TLS/connect errors.
+                if not smtp_cfg['allow_587_fallback'] or (
+                    isinstance(exc, smtplib.SMTPException) and not isinstance(exc, smtplib.SMTPConnectError)
+                ):
                     raise
                 LOGGER.info('[pigeon-smtp] retrying %s via STARTTLS :587 after :465 connect/TLS failure', smtp_cfg['host'])
                 used_port = 587
