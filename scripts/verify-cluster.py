@@ -185,7 +185,7 @@ def check_control_plane(cfg: dict[str, Any], endpoints: dict[str, dict[str, str]
     if services.get("mail", {}).get("enabled"):
         mail_wg = endpoints[services["mail"]["node"]]["wg_ip"]
         dp_checks += (
-            f"banner=$(printf 'QUIT\\r\\n' | nc -w 4 {mail_wg} 25 2>/dev/null | head -n1 | tr -d '\\r');"
+            f"banner=$(python3 -c \"import socket; s=socket.create_connection(('{mail_wg}', 25), 4); print(s.recv(512).decode('utf-8', 'replace').splitlines()[0].strip()); s.sendall(b'QUIT\\\\r\\\\n'); s.close()\" 2>/dev/null || true);"
             f"if printf '%s' \"$banner\" | grep -q '^220 '; then "
             f"echo \"mail-smtp-25|ok|{mail_wg}:25 ($banner)\"; else echo \"mail-smtp-25|fail|{mail_wg}:25 ($banner)\"; fi;"
         )
