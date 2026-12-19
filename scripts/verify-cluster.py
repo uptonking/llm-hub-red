@@ -138,22 +138,50 @@ def check_mail_tls_and_dns(domain: str, endpoints: dict[str, dict[str, str]], ma
     return results
 
 
+def _run_ssh(ip: str, script: str, connect_timeout: int = 8) -> subprocess.CompletedProcess[str]:
+    cmd = [
+        "ssh", "-o", "BatchMode=yes",
+        "-o", f"ConnectTimeout={connect_timeout}",
+        "-o", "ConnectionAttempts=2",
+        f"root@{ip}", script,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode == 255:
+        time.sleep(1)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    return res
+
+
 def check_control_plane(cfg: dict[str, Any], endpoints: dict[str, dict[str, str]]) -> list[tuple[str, bool, str]]:
     """Verify Beszel agents, Woodpecker state, and WireGuard mesh data-plane TCP reachability on leader."""
     cname = cfg["cluster"]["name"]
-    leader_ip = endpoints[cfg["cluster"]["leader_node"]]["public_ip"]
+    leader_name = cfg["cluster"]["leader_node"]
+    leader_ip = endpoints[leader_name]["public_ip"]
     nodes = set(cfg["nodes"])
     services = cfg["services"]
     results: list[tuple[str, bool, str]] = []
 
     dp_checks = ""
+    checked_worker_caddy: set[str] = set()
+    worker_http_port = int(cfg["cluster"]["worker_http_port"])
     for sname, svc in services.items():
-        if svc.get("enabled") and svc.get("exposure") == "internal_wg":
+        if not svc.get("enabled"):
+            continue
+        if svc.get("exposure") == "internal_wg":
             wg_dst = endpoints[svc["node"]]["wg_ip"]
             dp_checks += (
                 f"if timeout 3 bash -c '</dev/tcp/{wg_dst}/{svc['port']}' 2>/dev/null; then "
                 f"echo '{sname}|ok|{wg_dst}:{svc['port']}'; else echo '{sname}|fail|{wg_dst}:{svc['port']}'; fi;"
             )
+        elif svc["node"] != leader_name and svc.get("exposure") in ("leader_proxy", "direct_and_proxy"):
+            wnode = svc["node"]
+            if wnode not in checked_worker_caddy:
+                checked_worker_caddy.add(wnode)
+                wg_dst = endpoints[wnode]["wg_ip"]
+                dp_checks += (
+                    f"if timeout 3 bash -c '</dev/tcp/{wg_dst}/{worker_http_port}' 2>/dev/null; then "
+                    f"echo 'caddy-{wnode}|ok|{wg_dst}:{worker_http_port}'; else echo 'caddy-{wnode}|fail|{wg_dst}:{worker_http_port}'; fi;"
+                )
     if services.get("mail", {}).get("enabled"):
         mail_wg = endpoints[services["mail"]["node"]]["wg_ip"]
         dp_checks += (
@@ -174,10 +202,7 @@ def check_control_plane(cfg: dict[str, Any], endpoints: dict[str, dict[str, str]
         f"cat /opt/{cname}/state/last-deployed-sha 2>/dev/null || true; echo '';"
         f"echo '__DATA_PLANE__'; {dp_checks}"
     )
-    res = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{leader_ip}", remote_script],
-        capture_output=True, text=True, check=False,
-    )
+    res = _run_ssh(leader_ip, remote_script)
     if res.returncode != 0:
         return [("control-plane", False, f"ERR ssh leader: {res.stderr.strip()}")]
 
@@ -220,6 +245,7 @@ def check_node(
     cluster_cfg: dict[str, Any],
     endpoint: dict[str, str],
     restricted_ports: list[tuple[str, int]],
+    mail_wg: str = "",
 ) -> tuple[str, bool, str]:
     cname = cluster_cfg["cluster"]["name"]
     chain = f"{cluster_cfg['cluster']['chain_prefix']}_EDGE"
@@ -252,6 +278,13 @@ def check_node(
             f"ss -ulnH '( sport = :{hy2_port} )' | grep -q . || {{ echo 'MISSING_HY2:{hy2_port}'; exit 1; }};"
             f"[ \"$(docker inspect -f '{{{{.Config.User}}}}' {cname}-proxy-hy2)\" = '0:{proxy_gid}' ] || {{ echo 'BAD_HY2_GID'; exit 1; }};"
         )
+    pigeon_svc = cluster_cfg["services"].get("pigeon", {})
+    pigeon_mail_checks = ""
+    if pigeon_svc.get("enabled") and node == pigeon_svc.get("node") and mail_wg:
+        pigeon_mail_checks = " ".join(
+            f"timeout 4 bash -c '</dev/tcp/{mail_wg}/{p}' 2>/dev/null || {{ echo 'PIGEON_MAIL_BLOCKED:{p}'; exit 1; }};"
+            for p in (465, 587, 993)
+        )
     script = (
         "set -e;"
         "ip link show wg0 >/dev/null;"
@@ -263,11 +296,13 @@ def check_node(
         "[ -z \"$bad\" ] || { echo \"BAD_CONTAINERS:$bad\"; exit 1; };"
         "df_pct=$(df -P / | awk 'NR==2 {gsub(\"%\",\"\",$5); print $5}');"
         "[ \"$df_pct\" -lt 85 ] || { echo \"HIGH_DISK:${df_pct}%\"; exit 1; };"
+        "iptables -S ufw-user-forward | grep -q -- '-i wg0 -o wg0 -j ACCEPT' || { echo 'MISSING_WG_TRANSIT'; exit 1; };"
         f"{port_checks}"
+        f"{pigeon_mail_checks}"
         f"cnt=$(docker ps -q --filter 'name={cname}-' | wc -l | tr -d ' ');"
         "echo \"containers=${cnt} disk=${df_pct}%\""
     )
-    res = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{ip}", script], capture_output=True, text=True, check=False)
+    res = _run_ssh(ip, script)
     return node, res.returncode == 0, (res.stdout + " " + res.stderr).strip()
 
 
@@ -317,8 +352,9 @@ def main() -> int:
         failed = failed or (not ok)
 
     print("\n=== Node Health, WireGuard, Firewall & Binding Checks ===")
+    mail_wg = endpoints[services["mail"]["node"]]["wg_ip"] if services.get("mail", {}).get("enabled") else ""
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        futs = [pool.submit(check_node, n, cfg, endpoints[n], node_restricted[n]) for n in nodes]
+        futs = [pool.submit(check_node, n, cfg, endpoints[n], node_restricted[n], mail_wg) for n in nodes]
         for fut in futs:
             name, ok, msg = fut.result()
             print(f"{'OK  ' if ok else 'FAIL'} {name:12s} {msg}")

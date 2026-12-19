@@ -16,19 +16,38 @@ PostDown = iptables -t mangle -D OUTPUT -o wg0 -p tcp --tcp-flags SYN,RST SYN -j
 
 {% set leader = cluster.leader_node %}
 {% set leader_relay = nodes[leader].relay | default({}) %}
+{% set leader_hub = leader_relay.via | default('') %}
 {% set self_via_relay = nodes[inventory_hostname].wg_via_leader_relay | default(false) %}
+{% set routed_for_leader = [] %}
+{% if leader_hub %}
+{% for nname, nd in nodes.items() %}
+{% if nname != leader and nname != leader_hub and (nd.wg_via_leader_relay | default(false)) %}
+{% set _ = routed_for_leader.append(nname) %}
+{% endif %}
+{% endfor %}
+{% endif %}
 {% for peer_name, peer in nodes.items() %}
 {% if peer_name != inventory_hostname %}
+{% set skip_peer = (
+    (inventory_hostname == leader and peer_name in routed_for_leader)
+    or (self_via_relay and leader_hub and peer_name == leader)
+) %}
+{% if not skip_peer %}
+{% set allowed = [node_endpoints[peer_name].wg_ip ~ '/32'] %}
+{% if inventory_hostname == leader and peer_name == leader_hub %}
+{% for rname in routed_for_leader %}
+{% set _ = allowed.append(node_endpoints[rname].wg_ip ~ '/32') %}
+{% endfor %}
+{% elif self_via_relay and peer_name == leader_hub %}
+{% set _ = allowed.append(node_endpoints[leader].wg_ip ~ '/32') %}
+{% endif %}
 [Peer]
 # {{ peer_name }}
 PublicKey = {{ wg_keys[peer_name].public_key }}
-AllowedIPs = {{ node_endpoints[peer_name].wg_ip }}/32
-{% if self_via_relay and peer_name == leader and leader_relay.via is defined and leader_relay.wg_port is defined %}
-Endpoint = {{ node_endpoints[leader_relay.via].public_ip }}:{{ leader_relay.wg_port }}
-{% elif not (inventory_hostname == leader and (peer.wg_via_leader_relay | default(false)) and leader_relay.via is defined and leader_relay.wg_port is defined) %}
+AllowedIPs = {{ allowed | join(', ') }}
 Endpoint = {{ node_endpoints[peer_name].public_ip }}:{{ cluster.wg_port }}
-{% endif %}
 PersistentKeepalive = 25
 
+{% endif %}
 {% endif %}
 {% endfor %}

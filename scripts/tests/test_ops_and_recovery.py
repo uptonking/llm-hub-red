@@ -116,6 +116,7 @@ def test_rendered_bash_templates() -> None:
     fw_rendered = rendered_map["roles/firewall/templates/firewall.sh.j2"]
     assert "--gid-owner" in fw_rendered and "--dst-type LOCAL" in fw_rendered
     assert "DNAT --to-destination" in fw_rendered and "--ctstate DNAT -j ACCEPT" in fw_rendered
+    assert 'ufw route allow in on "$WG_IF" out on "$WG_IF"' in fw_rendered
 
     ep_dummy = {n: {"public_ip": f"203.0.113.{10 + i}", "wg_ip": f"10.77.0.{10 + i}"} for i, n in enumerate(cfg["nodes"])}
     cf_cfg = yaml.safe_load((ROOT / "inventory/group_vars/all/cloudflare.yml").read_text())
@@ -130,7 +131,7 @@ def test_rendered_bash_templates() -> None:
     )
     assert "tcp:6443:203.0.113.10:8443" in env_rendered
     assert "udp:26000-27999:203.0.113.10:443" in env_rendered
-    assert "udp:16443:203.0.113.10:20000" in env_rendered
+    assert "16443" not in env_rendered
     assert "tcp:7443:203.0.113.11:443" in env_rendered
     assert "udp:28000-29999:203.0.113.11:443" in env_rendered
     assert "tcp:8443:203.0.113.13:8443" in env_rendered

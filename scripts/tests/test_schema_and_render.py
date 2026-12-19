@@ -85,6 +85,12 @@ def main() -> int:
                 if rwg is not None:
                     assert not (ranges[i][0] <= rwg <= ranges[i][1]) and not (ranges[i + 1][0] <= rwg <= ranges[i + 1][1]), f"relay wg_port {rwg} overlaps hop range on {via}"
 
+    leader_hub = (nodes[leader_node].get("relay") or {}).get("via")
+    for nname, nd in nodes.items():
+        if nd.get("wg_via_leader_relay"):
+            assert leader_hub and leader_hub in nodes, "wg_via_leader_relay requires leader relay.via"
+            assert nname not in (leader_node, leader_hub), f"{nname} cannot use wg_via_leader_relay"
+
     seen_subs: set[str] = set()
     for sname, svc in cfg["services"].items():
         assert svc["node"] in nodes, f"{sname} references unknown node"
@@ -206,11 +212,17 @@ def main() -> int:
 
     wg_tmpl = env.from_string((ROOT / "roles/wireguard/templates/wg0.conf.j2").read_text())
     wg_w4 = wg_tmpl.render(inventory_hostname="euworker_4", cluster=alt["cluster"], nodes=alt["nodes"], node_endpoints=dummy_ep, **dummy_sec)
-    assert f"Endpoint = {dummy_ep['euworker_2']['public_ip']}:16443" in wg_w4
+    assert "# euleader" not in wg_w4
+    assert f"AllowedIPs = {dummy_ep['euworker_2']['wg_ip']}/32, {dummy_ep['euleader']['wg_ip']}/32" in wg_w4
+    assert f"Endpoint = {dummy_ep['euworker_2']['public_ip']}:{alt['cluster']['wg_port']}" in wg_w4
     assert f"Endpoint = {dummy_ep['euworker_3']['public_ip']}:{alt['cluster']['wg_port']}" in wg_w4
     wg_leader = wg_tmpl.render(inventory_hostname="euleader", cluster=alt["cluster"], nodes=alt["nodes"], node_endpoints=dummy_ep, **dummy_sec)
-    w4_block = wg_leader.split("# euworker_4", 1)[1].split("[Peer]", 1)[0]
-    assert "Endpoint =" not in w4_block and f"Endpoint = {dummy_ep['euworker_2']['public_ip']}:{alt['cluster']['wg_port']}" in wg_leader
+    assert "# euworker_4" not in wg_leader
+    assert f"AllowedIPs = {dummy_ep['euworker_2']['wg_ip']}/32, {dummy_ep['euworker_4']['wg_ip']}/32" in wg_leader
+    assert f"Endpoint = {dummy_ep['euworker_2']['public_ip']}:{alt['cluster']['wg_port']}" in wg_leader
+    wg_w3 = wg_tmpl.render(inventory_hostname="euworker_3", cluster=alt["cluster"], nodes=alt["nodes"], node_endpoints=dummy_ep, **dummy_sec)
+    assert f"Endpoint = {dummy_ep['euleader']['public_ip']}:{alt['cluster']['wg_port']}" in wg_w3
+    assert f"Endpoint = {dummy_ep['euworker_4']['public_ip']}:{alt['cluster']['wg_port']}" in wg_w3
 
     print("OK: schema, dynamic inventory, port conflict, domain swap, and Compose caps/healthchecks passed.")
     return 0

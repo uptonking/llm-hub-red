@@ -30,6 +30,7 @@ if [[ "$POLICY_HASH" != "$UFW_CURRENT_HASH" ]] || ! ufw status | grep -q '^Statu
 	ufw allow 22/tcp comment 'SSH' >/dev/null
 	ufw allow in on "$WG_IF" comment 'WireGuard mesh in' >/dev/null
 	ufw allow out on "$WG_IF" comment 'WireGuard mesh out' >/dev/null
+	ufw route allow in on "$WG_IF" out on "$WG_IF" comment 'WireGuard transit' >/dev/null
 	ufw allow "${WG_PORT}/udp" comment 'WireGuard UDP' >/dev/null
 	ufw allow 80/tcp comment 'ACME HTTP-01' >/dev/null
 

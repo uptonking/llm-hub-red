@@ -41,7 +41,6 @@ nodes:
       vless_port: 6443
       hy2_port: 6443
       hy2_hop_range: "26000-27999"
-      wg_port: 16443
     proxies:
       vless: true
       hy2: true
